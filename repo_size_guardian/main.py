@@ -3,8 +3,8 @@ Main entry point for repo-size-guardian.
 
 Wires the pipeline: validate the inputs and load/validate the policy (or
 build the quick-start rules) before touching git at all; resolve the PR's
-base/head refs, compute the merge-base, enumerate the blobs introduced in
-that range (either by walking every commit, or as a single net diff),
+base/head refs, compute the merge-base, enumerate the blobs the PR introduces
+(either by walking every commit, or as a single net diff),
 augment them with size and type metadata, evaluate them against the rules,
 and report the results (console log, GitHub annotations, job summary, step
 outputs).
@@ -234,8 +234,14 @@ def resolve_refs(args: argparse.Namespace) -> Tuple[str, str]:
 
     For each of base/head, the resolution order is:
       1. The explicit `--base-ref`/`--head-ref` CLI argument.
-      2. `$GITHUB_EVENT_PATH`'s `pull_request.base.sha` / `pull_request.head.sha`.
-      3. A fixed fallback: `origin/$GITHUB_BASE_REF` for base, `HEAD` for head.
+      2. For base only, `origin/$GITHUB_BASE_REF`, if this checkout has it.
+      3. `$GITHUB_EVENT_PATH`'s `pull_request.base.sha` / `pull_request.head.sha`.
+      4. A fixed fallback: `origin/$GITHUB_BASE_REF` for base, `HEAD` for head.
+
+    `pull_request.base.sha` is a snapshot that can lag behind the base
+    branch. If the PR has merged a newer base branch, scanning from the
+    snapshot would count the commits in between as the PR's own, so the
+    branch itself is preferred.
 
     On a `pull_request` event, `actions/checkout` checks out the *merge*
     commit as `HEAD`, not the PR's head commit -- using the event payload
@@ -254,11 +260,14 @@ def resolve_refs(args: argparse.Namespace) -> Tuple[str, str]:
     """
     pull_request = _read_event_pull_request(os.environ.get('GITHUB_EVENT_PATH'))
 
-    base_ref = args.base_ref or _event_sha(pull_request, 'base')
+    base_ref = args.base_ref
     if not base_ref:
         github_base_ref = os.environ.get('GITHUB_BASE_REF')
-        if github_base_ref:
-            base_ref = f'origin/{github_base_ref}'
+        base_branch = f'origin/{github_base_ref}' if github_base_ref else None
+        if base_branch and git_cat_file_exists(base_branch):
+            base_ref = base_branch
+        else:
+            base_ref = _event_sha(pull_request, 'base') or base_branch
     if not base_ref:
         raise ConfigError(_no_base_ref_message())
 
@@ -658,7 +667,7 @@ def _enumerate_diff_blobs(merge_base: str, head_ref: str, head_sha: str) -> List
     though the PR never touched them), which would block a PR over
     somebody else's file. This mirrors the three-dot diff GitHub's own
     "Files changed" view uses, and keeps diff mode consistent with history
-    mode, which already walks `merge-base..head`.
+    mode, which walks only the commits that are not on the base branch.
 
     Args:
         merge_base: The diff's base (older side); the merge-base commit.
@@ -831,22 +840,25 @@ def _reverse_commit_order(entries: List[Dict[str, str]]) -> List[Dict[str, str]]
     return [entry for group in groups for entry in group]
 
 
-def _collect_blobs(scan_mode: str, merge_base: str, head_ref: str,
+def _collect_blobs(scan_mode: str, base_ref: str, merge_base: str, head_ref: str,
                    head_sha: str) -> Tuple[List[Blob], int]:
     """
     Enumerate and build `Blob` objects for the configured scan mode.
 
-    For `history`, every commit in `merge_base..head_ref` is walked and its
+    For `history`, every commit in `base_ref..head_ref` is walked and its
     changed blobs collected, then reordered oldest-commit-first: this
     module's dedupe keeps the *first* occurrence encountered, so blobs must
     be fed in the order they actually entered history for "first occurrence"
     to mean "earliest commit" (`list_commits` -- and therefore
-    `enumerate_changed_blobs` -- returns newest-first).
+    `enumerate_changed_blobs` -- returns newest-first). The range starts at
+    `base_ref` rather than `merge_base` because two branches can have several
+    merge bases: excluding only one of them would leave commits that are
+    already on the base branch in the range.
 
     For `diff`, a single net diff `merge_base..head_ref` is taken instead;
     there is only one pass, so no reordering is needed.
 
-    `commits_scanned` is the number of commits in `merge_base..head_ref` in
+    `commits_scanned` is the number of commits in `base_ref..head_ref` in
     both modes. It is counted from `git rev-list` rather than from the
     distinct commit SHAs actually seen in the change records, so that
     commits introducing no blob change (empty commits, submodule-only
@@ -856,8 +868,9 @@ def _collect_blobs(scan_mode: str, merge_base: str, head_ref: str,
 
     Args:
         scan_mode: 'history' or 'diff'.
-        merge_base: Merge-base commit SHA; the older side of both the
-            history range and the net diff.
+        base_ref: Resolved base ref; commits reachable from it are excluded
+            from the history range.
+        merge_base: Merge-base commit SHA; the older side of the net diff.
         head_ref: Resolved head ref (used for the diff-mode git call and the
             history commit range).
         head_sha: Full head commit SHA (stamped as `commit_sha` in diff mode).
@@ -865,7 +878,7 @@ def _collect_blobs(scan_mode: str, merge_base: str, head_ref: str,
     Returns:
         A `(blobs, commits_scanned)` tuple.
     """
-    commit_range = f'{merge_base}..{head_ref}'
+    commit_range = f'{base_ref}..{head_ref}'
     commits_scanned = len(list_commits(commit_range))
 
     if scan_mode == 'diff':
@@ -908,7 +921,7 @@ def run(args: argparse.Namespace) -> int:
     head_sha = _resolve_sha(head_ref)
 
     blobs, commits_scanned = _collect_blobs(
-        args.scan_mode, merge_base, head_ref, head_sha)
+        args.scan_mode, base_ref, merge_base, head_ref, head_sha)
 
     augment_blob_objects_with_sizes(blobs)
     augment_blob_objects_with_types(blobs)

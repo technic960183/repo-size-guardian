@@ -16,6 +16,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import shutil
 import subprocess
 import tempfile
@@ -695,6 +696,23 @@ class TestResolveRefs(unittest.TestCase):
         finally:
             os.unlink(event_path)
 
+    def _resolve_base_with_event(self, base_branch_exists):
+        event = {'pull_request': {'base': {'sha': 'eventbase'}, 'head': {'sha': 'eventhead'}}}
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
+            json.dump(event, handle)
+        self.addCleanup(os.unlink, handle.name)
+        env = {'GITHUB_EVENT_PATH': handle.name, 'GITHUB_BASE_REF': 'develop'}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(main_module, 'git_cat_file_exists',
+                                  return_value=base_branch_exists):
+            return main_module.resolve_refs(self._args())
+
+    def test_base_branch_wins_over_event_sha(self):
+        self.assertEqual(self._resolve_base_with_event(True), ('origin/develop', 'eventhead'))
+
+    def test_event_sha_used_when_base_branch_is_not_in_checkout(self):
+        self.assertEqual(self._resolve_base_with_event(False), ('eventbase', 'eventhead'))
+
     def test_malformed_event_file_falls_through(self):
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
             handle.write('{not valid json')
@@ -876,6 +894,141 @@ class TestDiffModeUsesMergeBase(GitRepoTestBase):
         ])
         self.assertNotIn('data.bin', stdout)
         self.assertEqual(exit_code, 0)
+
+
+class TestHistoryModeIgnoresBaseBranchFiles(GitRepoTestBase):
+    """
+    A file version counts against a PR only if the PR's commits introduce it
+    and it is not already in the base branch's history, however the two
+    branches have been merged into each other.
+    """
+
+    def _scan(self, *argv):
+        exit_code, stdout, stderr = run_cli(['--disallow-extensions', 'bin', *argv])
+        self.assertEqual(stderr, '')
+        return exit_code, stdout
+
+    def _merge_newer_main_into_pr(self):
+        """Branch off main, advance main, merge it; return main's old commit."""
+        old_main = self.helper.commit_file('base.txt', 'base', 'Base commit')
+        self.helper.create_branch('pr')
+        self.helper.commit_file('mine.txt', 'mine', 'Add mine')
+        self.helper.checkout('main')
+        self.helper.commit_file('main.bin', 'main', 'Add main.bin')
+        self.helper.checkout('pr')
+        self.helper.merge_branch('main', 'Merge main')
+        return old_main
+
+    def test_base_branch_merged_into_pr(self):
+        self._merge_newer_main_into_pr()
+        exit_code, stdout = self._scan('--base-ref', 'main', '--head-ref', 'pr')
+        self.assertIn('Commits scanned: 2  |  Blobs scanned: 1 ', stdout)
+        self.assertEqual(exit_code, 0)
+
+    def test_event_base_sha_older_than_the_merged_base_branch(self):
+        old_main = self._merge_newer_main_into_pr()
+        self.helper.run_git('update-ref', 'refs/remotes/origin/main', 'main')
+        head_sha = self.helper.run_git('rev-parse', 'pr').stdout.strip()
+        event = {'pull_request': {'base': {'sha': old_main}, 'head': {'sha': head_sha}}}
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
+            json.dump(event, handle)
+        self.addCleanup(os.unlink, handle.name)
+
+        env = {'GITHUB_EVENT_PATH': handle.name, 'GITHUB_BASE_REF': 'main'}
+        with mock.patch.dict(os.environ, env):
+            exit_code, stdout = self._scan()
+        self.assertIn('Commits scanned: 2  |  Blobs scanned: 1 ', stdout)
+        self.assertEqual(exit_code, 0)
+
+    def test_same_branch_merged_into_both_sides(self):
+        self.helper.commit_file('base.txt', 'base', 'Base commit')
+        self.helper.run_git('branch', 'x')
+        self.helper.commit_file('main.bin', 'main', 'Add main.bin')
+        self.helper.create_branch('pr')
+        self.helper.commit_file('mine.txt', 'mine', 'Add mine')
+        self.helper.checkout('x')
+        self.helper.commit_file('x.bin', 'x', 'Add x.bin')
+        for branch in ('pr', 'main'):
+            self.helper.checkout(branch)
+            self.helper.merge_branch('x', 'Merge x')
+        merge_bases = self.helper.run_git('merge-base', '--all', 'main', 'pr').stdout.split()
+        self.assertEqual(len(merge_bases), 2)
+
+        exit_code, stdout = self._scan('--base-ref', 'main', '--head-ref', 'pr')
+        self.assertIn('Commits scanned: 2  |  Blobs scanned: 1 ', stdout)
+        self.assertEqual(exit_code, 0)
+
+    def _build_random_history(self, rng, prefix):
+        """
+        Grow branches `<prefix>-main`, `-pr` and `-x` from one root with
+        random commits and merges, and return the first two.
+
+        A merge takes each file from either parent, and sometimes writes a
+        new version, as a conflict resolution does. Every write has unique
+        content, so a blob SHA identifies one file version. The history is
+        written with a single `git fast-import`, which keeps many histories
+        affordable.
+        """
+        stream = []
+        commit_count = 0
+
+        def commit(branch, tree, *parents):
+            nonlocal commit_count
+            commit_count += 1
+            stream.extend([f'commit refs/heads/{prefix}-{branch}', f'mark :{commit_count}',
+                           f'committer Test <test@example.com> {1700000000 + commit_count} +0000',
+                           'data 0'])
+            stream.extend(f'{"merge" if index else "from"} :{mark}'
+                          for index, mark in enumerate(parents))
+            stream.append('deleteall')
+            for path, content in sorted(tree.items()):
+                stream.extend([f'M 100644 inline {path}', f'data {len(content)}', content])
+            return commit_count, tree
+
+        def write(tree):
+            tree[f'file{rng.randrange(4)}.txt'] = f'{prefix} version {commit_count}'
+
+        root = commit('main', {'file0.txt': f'{prefix} base'})
+        tips = {'main': root, 'pr': root, 'x': root}
+        for _step in range(12):
+            branch, other = rng.sample(sorted(tips), 2)
+            (mark, tree), (other_mark, other_tree) = tips[branch], tips[other]
+            if rng.random() < 0.5:
+                tree = dict(tree)
+                write(tree)
+                if rng.random() < 0.2:
+                    del tree[rng.choice(sorted(tree))]
+                tips[branch] = commit(branch, tree, mark)
+            elif mark != other_mark:
+                merged = {}
+                for path in sorted({*tree, *other_tree}):
+                    source = rng.choice([tree, other_tree])
+                    if path in source:
+                        merged[path] = source[path]
+                if rng.random() < 0.3:
+                    write(merged)
+                tips[branch] = commit(branch, merged, mark, other_mark)
+        for branch, (mark, _tree) in tips.items():
+            stream.extend([f'reset refs/heads/{prefix}-{branch}', f'from :{mark}', ''])
+
+        subprocess.run(['git', 'fast-import', '--quiet', '--force'],
+                       input='\n'.join(stream) + '\n', text=True, check=True)
+        return f'{prefix}-main', f'{prefix}-pr'
+
+    def _blobs_in_history(self, ref):
+        objects = self.helper.run_git('rev-list', '--objects', ref).stdout.splitlines()
+        return {line.split(' ')[0] for line in objects if line.endswith('.txt')}
+
+    def test_random_histories_match_git(self):
+        for seed in range(40):
+            with self.subTest(seed=seed):
+                base, head = self._build_random_history(random.Random(seed), f'seed{seed}')
+                merge_base = main_module.get_merge_base(base, head)
+                blobs, _commits = main_module._collect_blobs(
+                    'history', base, merge_base, head, head)
+                self.assertEqual(
+                    {blob.blob_sha for blob in blobs if not blob.is_deleted},
+                    self._blobs_in_history(head) - self._blobs_in_history(base))
 
 
 class TestCommitsScannedCount(GitRepoTestBase):

@@ -216,24 +216,6 @@ def list_commits(commit_range: str) -> List[str]:
     return commits.split('\n')
 
 
-def _is_merge_commit(commit_sha: str) -> bool:
-    """
-    Check whether a commit is a merge (i.e. has a second parent).
-
-    Args:
-        commit_sha: Commit to inspect
-
-    Returns:
-        True if the commit has two or more parents, False otherwise
-    """
-    result = subprocess.run(
-        ['git', 'rev-parse', '-q', '--verify', f'{commit_sha}^2'],
-        capture_output=True,
-        text=True
-    )
-    return result.returncode == 0
-
-
 #: Flags shared by every `git diff-tree` invocation in this module.
 #:
 #: `--raw` reports each change's post-image blob SHA in the same record as
@@ -258,6 +240,9 @@ def parse_raw_diff_z(out: bytes) -> List[Dict[str, str]]:
     With `-z` the output is a flat sequence of NUL-terminated fields, in
     which each change contributes two of them:
       ":<old_mode> <new_mode> <old_sha> <new_sha> <status>\\0<path>\\0"
+    A merge commit diffed with `-c` has one leading colon, old mode, old SHA
+    and status letter per parent instead of one of each:
+      "::<old_mode> <old_mode> <new_mode> <old_sha> <old_sha> <new_sha> MM\\0<path>\\0"
     Splitting on NUL therefore yields alternating metadata and path fields,
     plus one empty trailing field from the final terminator. Only that
     artifact is dropped: paths themselves are used verbatim, so a filename
@@ -275,7 +260,9 @@ def parse_raw_diff_z(out: bytes) -> List[Dict[str, str]]:
 
     Returns:
         List of dicts with keys: status, path, blob_sha. `blob_sha` is the
-        full 40-character post-image blob SHA, all zeros for deletions.
+        full 40-character post-image blob SHA, all zeros for deletions. The
+        status of a merge record is the letter all parents agree on, or `M`
+        if they differ (e.g. a file that only some parents have).
 
     Raises:
         ValueError: If a record is not in the expected raw format (e.g. a
@@ -295,10 +282,12 @@ def parse_raw_diff_z(out: bytes) -> List[Dict[str, str]]:
         if not meta.startswith(':'):
             raise ValueError(f"Unexpected diff output format: {meta}")
 
-        meta_fields = meta[1:].split(' ')
-        if len(meta_fields) != 5:
+        meta_fields = meta.lstrip(':').split(' ')
+        parent_count = len(meta) - len(meta.lstrip(':'))
+        # One mode and one SHA per parent, the same for the result, a status.
+        if len(meta_fields) != 2 * (parent_count + 1) + 1:
             raise ValueError(f"Unexpected diff output format: {meta}")
-        _old_mode, new_mode, _old_sha, new_sha, status = meta_fields
+        new_mode, new_sha, status = meta_fields[parent_count], meta_fields[-2], meta_fields[-1]
 
         path = next(records, None)
         if path is None:
@@ -315,6 +304,9 @@ def parse_raw_diff_z(out: bytes) -> List[Dict[str, str]]:
             # Submodule entry: the SHA names a commit in another repository,
             # not a blob here, so there is nothing for a blob scan to check.
             continue
+
+        if parent_count > 1:
+            status = status[0] if len(set(status)) == 1 else 'M'
 
         entries.append({'status': status, 'path': path, 'blob_sha': new_sha})
     return entries
@@ -375,12 +367,11 @@ def get_diff_files(commit_sha: str) -> List[Dict[str, str]]:
     a gitlink but whose post-image is a regular file (a submodule replaced by
     a file) is a normal blob change and is reported as usual.
 
-    For a merge commit, the diff is taken against the first parent only, so
-    the result reflects the changes the merge itself introduces (including
-    any conflict resolution), without double-reporting changes from every
-    parent. This is done by resolving the first parent and diffing the two
-    commits explicitly, rather than with `--diff-merges=first-parent`, so
-    that the function works with older Git versions as well.
+    For a merge commit, `-c` lists only the files that differ from every
+    parent: conflict resolutions, and files changed in the merge commit
+    itself. A file that matches one of the parents was introduced by an
+    earlier commit on that parent's side, not by the merge. The flag is a
+    no-op for commits with a single parent.
 
     Args:
         commit_sha: Commit to inspect
@@ -398,37 +389,12 @@ def get_diff_files(commit_sha: str) -> List[Dict[str, str]]:
             raw format (e.g. a rename/copy record with two paths, which this
             function does not request via -M/-C and so does not support)
     """
-    diff_flags = _DIFF_TREE_FLAGS + ['--root']
-
     result = subprocess.run(
-        ['git', 'diff-tree'] + diff_flags + [commit_sha],
+        ['git', 'diff-tree'] + _DIFF_TREE_FLAGS + ['--root', '-c', commit_sha],
         capture_output=True,
         check=True
     )
-    out = result.stdout
-
-    if not out and _is_merge_commit(commit_sha):
-        # A merge has no single implicit parent to diff against, so the
-        # single-commit form above prints nothing for it. Resolve the first
-        # parent and diff the two commits explicitly instead. This
-        # two-tree-ish form of diff-tree works on every Git version, unlike
-        # `--diff-merges=first-parent`, which needs Git 2.31+ and makes git
-        # fail outright on older versions. The extra processes are only
-        # spawned for merges, so ordinary commits still cost one git call.
-        first_parent = subprocess.run(
-            ['git', 'rev-parse', f'{commit_sha}^1'],
-            capture_output=True,
-            text=True,
-            check=True
-        ).stdout.strip()
-        result = subprocess.run(
-            ['git', 'diff-tree'] + diff_flags + [first_parent, commit_sha],
-            capture_output=True,
-            check=True
-        )
-        out = result.stdout
-
-    return parse_raw_diff_z(out)
+    return parse_raw_diff_z(result.stdout)
 
 
 def list_tree_blobs(commit_sha: str) -> Dict[str, str]:
