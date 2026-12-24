@@ -8,7 +8,9 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # setup-python has no Python 3.8 build for Ubuntu 26.04 and later, so
+    # that leg stays on the newest image that has one.
+    runs-on: ${{ matrix.python-version == '3.8' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,9 +26,9 @@ jobs:
         # before a consumer does.
         #
         # '3.8' is a deliberately supported target (setup.py's
-        # python_requires floor) and is confirmed to provision fine on
-        # ubuntu-latest. Do not re-investigate its EOL status or runner
-        # availability, and do not propose dropping it.
+        # python_requires floor). Do not propose dropping it because of its
+        # EOL status; if its runner image is retired, find another way to
+        # provision it.
         python-version: ['3.8', '3.11', '3.x']
 
     steps:
