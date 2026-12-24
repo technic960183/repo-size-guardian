@@ -55,21 +55,25 @@ every action.
 
 | Mode | What is scanned | Use when pull requests are merged with |
 |---|---|---|
-| `history` | Every commit from the merge-base to the head. | A merge commit, or rebase |
+| `history` | Every commit in the pull request that is not already on the base branch. | A merge commit, or rebase |
 | `diff` | The net change from the merge-base to the head, as on the "Files changed" tab. | Squash |
 
 In `history` mode, a file added in one commit and deleted in a later one is
 still reported, because both commits reach your history. A squash merge
 keeps only the net change, so `diff` mode scans only that.
 
+Merging the base branch into the pull request doesn't add the base branch's
+files to the scan. A merge commit counts only for the files it changes itself,
+such as a resolved conflict.
+
 ## Choosing the commits
 
-The action compares a base and a head commit, then scans from their
-merge-base to the head.
+The action compares a base and a head commit, then scans what the head adds
+to the base.
 
 | Commit | Taken from, in order |
 |---|---|
-| Base | `base_ref` → the event's `pull_request.base.sha` → `origin/$GITHUB_BASE_REF` |
+| Base | `base_ref` → `origin/$GITHUB_BASE_REF`, if the checkout has it → the event's `pull_request.base.sha` |
 | Head | `head_ref` → the event's `pull_request.head.sha` → `HEAD` |
 
 ## Requirements

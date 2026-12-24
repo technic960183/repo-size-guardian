@@ -25,7 +25,7 @@ Commits scanned: 3  |  Blobs scanned: 3  |  Unique blobs: 2
 
 | Count | Meaning |
 |---|---|
-| Commits scanned | Commits from the merge-base to the head, including commits that change no files. |
+| Commits scanned | Commits in the head that are not in the base, including commits that change no files. |
 | Blobs scanned | File changes found in those commits, including deletions. |
 | Unique blobs | Distinct file contents among them. |
 

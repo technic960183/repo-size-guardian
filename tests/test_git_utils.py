@@ -416,35 +416,29 @@ class TestGetDiffFiles(GitRepoTestBase):
         )
 
     def test_merge_commit_skips_gitlink_and_keeps_literal_paths(self):
-        """Test that the merge code path parses output the same way.
-
-        A merge is diffed with a second, two-tree-ish diff-tree invocation,
-        which must carry the same -z and gitlink handling as the single-commit
-        form.
-        """
+        """Test that merge records are parsed the same way as ordinary ones."""
         self.helper.commit_file('data.txt', 'base', 'Initial commit')
         self.helper.create_branch('feature')
-        self.helper.create_file('café.txt', 'unicode')
-        self.helper.run_git('add', 'café.txt')
-        self.helper.commit_gitlink('mysub', 'Add submodule and unicode file')
+        self.helper.commit_file('feature.txt', 'from feature', 'Add feature file')
         self.helper.checkout('main')
         self.helper.commit_file('main.txt', 'from main', 'Add main file')
-        merge_sha = self.helper.merge_branch('feature', 'Merge feature')
+        self.helper.run_git('merge', '--no-ff', '--no-commit', 'feature')
+        self.helper.create_file('café.txt', 'unicode')
+        self.helper.run_git('add', 'café.txt')
+        merge_sha = self.helper.commit_gitlink('mysub', 'Merge feature')
 
         files = get_diff_files(merge_sha)
-        paths = sorted(f['path'] for f in files)
-        self.assertEqual(paths, ['café.txt'])
-        self.assertEqual(
-            files[0]['blob_sha'],
-            get_blob_sha_at_commit(merge_sha, 'café.txt')
-        )
+        self.assertEqual(files, [{
+            'status': 'A',
+            'path': 'café.txt',
+            'blob_sha': get_blob_sha_at_commit(merge_sha, 'café.txt'),
+        }])
 
     def test_merge_commit(self):
-        """Test that a merge commit reports the changes it introduces.
+        """Test that a clean merge reports no files, whichever side is merged.
 
-        git diff-tree has no single parent to diff a merge against, so without
-        -m/--cc it prints nothing and every change carried by the merge is
-        invisible.
+        Every file matches one of the parents, so it belongs to an earlier
+        commit on that side.
         """
         self.helper.commit_file('data.txt', 'base', 'Initial commit')
         self.helper.create_branch('feature')
@@ -453,24 +447,53 @@ class TestGetDiffFiles(GitRepoTestBase):
         self.helper.commit_file('main.txt', 'from main', 'Add main file')
         merge_sha = self.helper.merge_branch('feature', 'Merge feature')
 
+        self.assertEqual(get_diff_files(merge_sha), [])
+
+    def test_merge_commit_conflict_resolution(self):
+        """Test that content written while resolving a conflict is reported."""
+        self.helper.commit_file('data.txt', 'base', 'Initial commit')
+        self.helper.create_branch('feature')
+        self.helper.commit_file('data.txt', 'from feature', 'Change on feature')
+        self.helper.commit_file('feature.txt', 'from feature', 'Add feature file')
+        self.helper.checkout('main')
+        self.helper.commit_file('data.txt', 'from main', 'Change on main')
+        self.helper.start_conflicting_merge('feature')
+        merge_sha = self.helper.commit_file('data.txt', 'resolved', 'Merge feature')
+
+        self.assertEqual(get_diff_files(merge_sha), [{
+            'status': 'M',
+            'path': 'data.txt',
+            'blob_sha': get_blob_sha_at_commit(merge_sha, 'data.txt'),
+        }])
+
+    def test_merge_commit_changes_file_only_one_parent_has(self):
+        """Test that a file changed by the merge is M if some parent had it."""
+        self.helper.commit_file('data.txt', 'base', 'Initial commit')
+        self.helper.create_branch('feature')
+        self.helper.commit_file('feature.txt', 'from feature', 'Add feature file')
+        self.helper.checkout('main')
+        self.helper.commit_file('main.txt', 'from main', 'Add main file')
+        self.helper.run_git('merge', '--no-ff', '--no-commit', 'feature')
+        merge_sha = self.helper.commit_file('feature.txt', 'rewritten', 'Merge feature')
+
         files = get_diff_files(merge_sha)
-        self.assertEqual(len(files), 1)
-        self.assertEqual(files[0]['path'], 'feature.txt')
-        self.assertEqual(files[0]['status'], 'A')
-        # A merge is diffed against its first parent explicitly, so pin the
-        # post-image blob it reports for that second code path too.
-        self.assertEqual(
-            files[0]['blob_sha'],
-            get_blob_sha_at_commit(merge_sha, 'feature.txt')
-        )
+        self.assertEqual([(f['status'], f['path']) for f in files], [('M', 'feature.txt')])
+
+    def test_merge_commit_deletes_file(self):
+        """Test that a file every parent has and the merge deletes is D."""
+        self.helper.commit_file('data.txt', 'base', 'Initial commit')
+        self.helper.create_branch('feature')
+        self.helper.commit_file('feature.txt', 'from feature', 'Add feature file')
+        self.helper.checkout('main')
+        self.helper.commit_file('main.txt', 'from main', 'Add main file')
+        self.helper.run_git('merge', '--no-ff', '--no-commit', 'feature')
+        merge_sha = self.helper.delete_file('data.txt', 'Merge feature')
+
+        self.assertEqual(get_diff_files(merge_sha), [
+            {'status': 'D', 'path': 'data.txt', 'blob_sha': '0' * 40}])
 
     def test_octopus_merge_commit(self):
-        """Test that an octopus merge reports first-parent changes exactly once.
-
-        An octopus merge has three or more parents. Diffing against every
-        parent (e.g. with -m) repeats the same change once per parent, so the
-        diff must be taken against the first parent only.
-        """
+        """Test that an octopus merge reports only the file it adds itself."""
         self.helper.commit_file('data.txt', 'base', 'Initial commit')
 
         for branch in ('feature1', 'feature2', 'feature3'):
@@ -479,9 +502,9 @@ class TestGetDiffFiles(GitRepoTestBase):
 
         self.helper.checkout('main')
         self.helper.commit_file('main.txt', 'from main', 'Add main file')
-        self.helper.run_git('merge', '--no-ff', '-m', 'Octopus merge',
+        self.helper.run_git('merge', '--no-ff', '--no-commit',
                             'feature1', 'feature2', 'feature3')
-        merge_sha = self.helper.run_git('rev-parse', 'HEAD').stdout.strip()
+        merge_sha = self.helper.commit_file('extra.txt', 'extra', 'Octopus merge')
 
         # Sanity check: this really is an octopus merge (main + 3 branches).
         parents = self.helper.run_git(
@@ -489,22 +512,11 @@ class TestGetDiffFiles(GitRepoTestBase):
         ).stdout.split()
         self.assertEqual(len(parents) - 1, 4)
 
-        files = get_diff_files(merge_sha)
-
-        # Each feature file is reported exactly once; main.txt came from the
-        # first parent and so is not part of the merge's own changes.
-        paths = [f['path'] for f in files]
-        self.assertEqual(
-            sorted(paths),
-            ['feature1.txt', 'feature2.txt', 'feature3.txt']
-        )
-        self.assertEqual(len(paths), len(set(paths)))
-        for entry in files:
-            self.assertEqual(entry['status'], 'A')
-            self.assertEqual(
-                entry['blob_sha'],
-                get_blob_sha_at_commit(merge_sha, entry['path'])
-            )
+        self.assertEqual(get_diff_files(merge_sha), [{
+            'status': 'A',
+            'path': 'extra.txt',
+            'blob_sha': get_blob_sha_at_commit(merge_sha, 'extra.txt'),
+        }])
 
     def test_empty_commit_has_no_changes(self):
         """Test that a commit identical to its parent reports no files.
