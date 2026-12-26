@@ -185,7 +185,7 @@ class TestDedupe(unittest.TestCase):
 
 
 class TestUnknownSizeWarning(unittest.TestCase):
-    """The "could not read the size" warning fires at most once per file version."""
+    """The "Couldn't read the size" warning fires at most once per file version."""
 
     def test_warns_when_size_condition_would_have_run(self):
         rule = Rule(name='big-log', match_extensions=['log'],
@@ -196,7 +196,7 @@ class TestUnknownSizeWarning(unittest.TestCase):
         self.assertEqual(entries, [])  # unknown size never satisfies a size condition
         output = stream.getvalue()
         self.assertIn('::warning::', output)
-        self.assertIn('could not read the size of a.log', output)
+        self.assertIn("Couldn't read the size of a.log", output)
         self.assertIn('c1c1c1c', output)  # short sha
 
     def test_no_warning_when_rule_would_not_have_matched_anyway(self):
@@ -232,14 +232,14 @@ class TestUnknownSizeWarning(unittest.TestCase):
 
 
 class TestInputRuleMessages(unittest.TestCase):
-    """Hit messages for the three quick-start-input rules use today's established style."""
+    """Hit messages for the three quick-start-input rules are written for that input."""
 
     def test_disallow_extensions_message(self):
         rule = Rule(name='disallow_extensions', match_extensions=['exe'],
                     action='error', is_input_rule=True)
         blob = make_blob(path='a/b.EXE')
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
-        self.assertEqual(entries[0].violations[0].message, "File extension '.EXE' is disallowed")
+        self.assertEqual(entries[0].violations[0].message, ".EXE files aren't allowed")
 
     def test_max_text_size_kb_message(self):
         rule = Rule(name='max_text_size_kb', match_binary=False,
@@ -247,7 +247,7 @@ class TestInputRuleMessages(unittest.TestCase):
         blob = make_blob(path='a.txt', size_bytes=int(2 * KB), is_binary=False)
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
         self.assertEqual(
-            entries[0].violations[0].message, "Text file size 2.0 KB exceeds 1 KB limit")
+            entries[0].violations[0].message, "Text file over the 1 KB limit")
 
     def test_max_binary_size_kb_message(self):
         rule = Rule(name='max_binary_size_kb', match_binary=True,
@@ -255,16 +255,7 @@ class TestInputRuleMessages(unittest.TestCase):
         blob = make_blob(path='a.bin', size_bytes=int(2 * KB), is_binary=True)
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
         self.assertEqual(
-            entries[0].violations[0].message, "Binary file size 2.0 KB exceeds 1 KB limit")
-
-    def test_input_rule_hits_are_flagged_as_such(self):
-        rule = Rule(name='max_text_size_kb', match_binary=False,
-                    match_size=SizeCondition('>', 1, 'KB'), action='error', is_input_rule=True)
-        blob = make_blob(size_bytes=int(2 * KB))
-        entries = evaluate_blobs([blob], [rule], EvaluationConfig())
-        violation = entries[0].violations[0]
-        self.assertTrue(violation.is_input_rule)
-        self.assertTrue(violation.has_size_condition)
+            entries[0].violations[0].message, "Binary file over the 1 KB limit")
 
 
 class TestPolicyRuleMessages(unittest.TestCase):
@@ -277,21 +268,21 @@ class TestPolicyRuleMessages(unittest.TestCase):
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
         self.assertEqual(entries[0].violations[0].message, 'Logs belong in the artifact store')
 
-    def test_falls_back_to_matched_rule_wording_without_description(self):
+    def test_names_the_rule_without_description(self):
         rule = Rule(name='big-log', match_extensions=['log'], action='error')
         blob = make_blob(path='a.log')
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
-        self.assertEqual(entries[0].violations[0].message, "Matched rule 'big-log'")
+        self.assertEqual(entries[0].violations[0].message, "Matches the rule 'big-log'")
 
-    def test_size_condition_appends_comparison_without_description(self):
+    def test_size_condition_is_appended_without_description(self):
         rule = Rule(name='big-log', match_extensions=['log'],
                     match_size=SizeCondition('>', 50, 'KB'), action='error')
         blob = make_blob(path='a.log', size_bytes=60000)  # ~58.6 KB
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
         self.assertEqual(
-            entries[0].violations[0].message, "Matched rule 'big-log' (58.6 KB > 50 KB)")
+            entries[0].violations[0].message, "Matches the rule 'big-log' (over 50 KB)")
 
-    def test_size_condition_appends_comparison_with_description(self):
+    def test_size_condition_is_appended_with_description(self):
         rule = Rule(name='big-log', description='Logs belong in the artifact store',
                     match_extensions=['log'], match_size=SizeCondition('>', 50, 'KB'),
                     action='error')
@@ -299,20 +290,16 @@ class TestPolicyRuleMessages(unittest.TestCase):
         entries = evaluate_blobs([blob], [rule], EvaluationConfig())
         self.assertEqual(
             entries[0].violations[0].message,
-            "Logs belong in the artifact store (58.6 KB > 50 KB)")
+            "Logs belong in the artifact store (over 50 KB)")
 
-    def test_size_operator_rendered_as_written(self):
-        rule = Rule(name='r', match_extensions=['log'],
-                    match_size=SizeCondition('<=', 6, 'MB'), action='error')
-        blob = make_blob(path='a.log', size_bytes=1 * KB)
-        entries = evaluate_blobs([blob], [rule], EvaluationConfig())
-        self.assertIn('<= 6 MB', entries[0].violations[0].message)
-
-    def test_policy_rule_hits_are_not_flagged_as_input_rules(self):
-        rule = Rule(name='r', match_extensions=['log'], action='error')
-        blob = make_blob(path='a.log')
-        entries = evaluate_blobs([blob], [rule], EvaluationConfig())
-        self.assertFalse(entries[0].violations[0].is_input_rule)
+    def test_every_size_operator_has_words(self):
+        cases = {'>': 'over 1 KB', '>=': 'at least 1 KB', '<': 'under 1 KB', '<=': 'at most 1 KB'}
+        for operator, words in cases.items():
+            with self.subTest(operator):
+                rule = Rule(name='r', match_size=SizeCondition(operator, 1, 'KB'), action='error')
+                size = 10 if operator.startswith('<') else 2000
+                entries = evaluate_blobs([make_blob(size_bytes=size)], [rule], EvaluationConfig())
+                self.assertIn(f'({words})', entries[0].violations[0].message)
 
 
 class TestHasFailingViolations(unittest.TestCase):

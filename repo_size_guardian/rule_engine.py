@@ -126,7 +126,7 @@ def parse_size_condition(value: Any, context: str) -> SizeCondition:
         value: The raw YAML value; only a string matching the size grammar
             (see the module's `_SIZE_CONDITION_RE`) is accepted.
         context: Description of where this value came from, used verbatim
-            in the error message (e.g. `"'rules[2]'.match.size"`).
+            in the error message (e.g. `"rules[2].match.size"`).
 
     Returns:
         The parsed condition.
@@ -145,7 +145,7 @@ def parse_size_condition(value: Any, context: str) -> SizeCondition:
                 unit=match.group('unit').upper(),
             )
     raise PolicyError(
-        '{0} must be one condition such as ">500KB" or "<=6MB", got {1!r}'.format(context, value)
+        '`{0}` must be one condition such as ">500KB" or "<=6MB", got {1!r}'.format(context, value)
     )
 
 
@@ -187,8 +187,7 @@ class Rule:
             whatever hits were already recorded.
         is_input_rule: True for a rule synthesized from a quick-start input
             rather than parsed from a policy file; affects only report
-            wording (e.g. "the `<name>` input" rather than "the policy rule
-            `<name>`").
+            wording.
     """
     name: str
     id: Optional[str] = None
@@ -244,7 +243,7 @@ class Policy:
         if rules_data is None:
             return cls.empty()
         if not isinstance(rules_data, list):
-            raise PolicyError(f"'rules' must be a list, got {_type_name(rules_data)}")
+            raise PolicyError(f"`rules` must be a list, got {_type_name(rules_data)}")
 
         rules: List[Rule] = []
         seen_ids = set()
@@ -253,7 +252,7 @@ class Policy:
             if rule.id is not None:
                 if rule.id in seen_ids:
                     raise PolicyError(
-                        f"Duplicate rule id {rule.id!r} in 'rules' "
+                        f"Duplicate rule id {rule.id!r} in `rules` "
                         f"(rule ids must be unique)"
                     )
                 seen_ids.add(rule.id)
@@ -293,9 +292,9 @@ def load_policy(path: Optional[str]) -> Tuple[Policy, bool]:
         with open(path, 'r', encoding='utf-8') as policy_file:
             data = yaml.safe_load(policy_file)
     except OSError as exc:
-        raise PolicyError(f"Could not read policy file '{path}': {exc}") from exc
+        raise PolicyError(f"Could not read policy file `{path}`: {exc}") from exc
     except yaml.YAMLError as exc:
-        message = f"Policy file '{path}' contains invalid YAML: {exc}"
+        message = f"Policy file `{path}` contains invalid YAML: {exc}"
         problem = getattr(exc, 'problem', None) or ''
         if (getattr(exc, 'context', None) in _QUOTING_HINT_CONTEXTS
                 or problem.startswith(_QUOTING_HINT_TAG_PROBLEM)):
@@ -305,7 +304,7 @@ def load_policy(path: Optional[str]) -> Tuple[Policy, bool]:
     try:
         policy = Policy.from_dict(data)
     except PolicyError as exc:
-        raise PolicyError(f"Policy file '{path}' is invalid: {exc}") from exc
+        raise PolicyError(f"Policy file `{path}` is invalid: {exc}") from exc
 
     return policy, True
 
@@ -504,7 +503,7 @@ def _expect_mapping_or_none(value: Any, context: str) -> Optional[Dict[str, Any]
     if value is None:
         return None
     if not isinstance(value, dict):
-        raise PolicyError(f"{context!r} must be a mapping, got {_type_name(value)}")
+        raise PolicyError(f"`{context}` must be a mapping, got {_type_name(value)}")
     return value
 
 
@@ -513,30 +512,30 @@ def _expect_str_list(value: Any, context: str) -> List[str]:
     if value is None:
         return []
     if not isinstance(value, list):
-        raise PolicyError(f"{context} must be a list of strings, got {_type_name(value)}")
+        raise PolicyError(f"`{context}` must be a list of strings, got {_type_name(value)}")
     for item in value:
         if item is None:
             raise PolicyError(
-                f"{context} must be a list of strings, but found an empty entry; "
+                f"`{context}` must be a list of strings, but found an empty entry; "
                 f"a pattern that starts with '#' must be in quotes"
             )
         if not isinstance(item, str):
             raise PolicyError(
-                f"{context} must be a list of strings, but found {_type_name(item)} ({item!r})"
+                f"`{context}` must be a list of strings, but found {_type_name(item)} ({item!r})"
             )
     return list(value)
 
 
 def _parse_rule(rule_data: Any, index: int) -> Rule:
     """Validate and build a single `rules[]` entry."""
-    context = f"'rules[{index}]'"
+    context = f"rules[{index}]"
     if not isinstance(rule_data, dict):
-        raise PolicyError(f"{context} must be a mapping, got {_type_name(rule_data)}")
-    _check_known_keys(rule_data, _RULE_KEYS, context)
+        raise PolicyError(f"`{context}` must be a mapping, got {_type_name(rule_data)}")
+    _check_known_keys(rule_data, _RULE_KEYS, f"`{context}`")
 
     raw_id = rule_data.get('id')
     if raw_id is not None and (not isinstance(raw_id, str) or not raw_id):
-        raise PolicyError(f"{context}.id must be a non-empty string, got {raw_id!r}")
+        raise PolicyError(f"`{context}.id` must be a non-empty string, got {raw_id!r}")
     name = raw_id if raw_id else f"rules[{index}]"
 
     description = rule_data.get('description', "")
@@ -544,34 +543,34 @@ def _parse_rule(rule_data: Any, index: int) -> Rule:
         description = ""
     if not isinstance(description, str):
         raise PolicyError(
-            f"{context}.description must be a string, got {_type_name(description)}"
+            f"`{context}.description` must be a string, got {_type_name(description)}"
         )
 
     match = _expect_mapping_or_none(rule_data.get('match'), f"{context}.match") or {}
-    _check_known_keys(match, _RULE_MATCH_KEYS, f"{context}.match")
+    _check_known_keys(match, _RULE_MATCH_KEYS, f"`{context}.match`")
     match_globs = _expect_str_list(match.get('globs'), f"{context}.match.globs")
     match_extensions = _expect_str_list(match.get('extensions'), f"{context}.match.extensions")
     match_mime_types = _expect_str_list(match.get('mime_types'), f"{context}.match.mime_types")
     for key in ('globs', 'extensions', 'mime_types'):
         if match.get(key) == []:
-            raise PolicyError(f"{context}.match.{key} must list at least one entry")
+            raise PolicyError(f"`{context}.match.{key}` must list at least one entry")
 
     match_binary = match.get('binary')
     if match_binary is not None and not isinstance(match_binary, bool):
         raise PolicyError(
-            f"{context}.match.binary must be true or false, got {_type_name(match_binary)}"
+            f"`{context}.match.binary` must be true or false, got {_type_name(match_binary)}"
         )
 
     match_transient = match.get('transient')
     if match_transient is not None and not isinstance(match_transient, bool):
         raise PolicyError(
-            f"{context}.match.transient must be true or false, got {_type_name(match_transient)}"
+            f"`{context}.match.transient` must be true or false, got {_type_name(match_transient)}"
         )
 
     match_transient_version = match.get('transient_version')
     if match_transient_version is not None and not isinstance(match_transient_version, bool):
         raise PolicyError(
-            f"{context}.match.transient_version must be true or false, "
+            f"`{context}.match.transient_version` must be true or false, "
             f"got {_type_name(match_transient_version)}"
         )
 
@@ -583,7 +582,7 @@ def _parse_rule(rule_data: Any, index: int) -> Rule:
             or match_binary is not None or match_size is not None
             or match_transient is not None or match_transient_version is not None):
         raise PolicyError(
-            f"{context}.match is required and must set at least one condition "
+            f"`{context}.match` is required and must set at least one condition "
             f"(globs, extensions, mime_types, binary, size, transient, or "
             f"transient_version)"
         )
@@ -591,7 +590,7 @@ def _parse_rule(rule_data: Any, index: int) -> Rule:
     action = rule_data.get('action', 'error')
     if action not in _VALID_ACTIONS:
         accepted = ', '.join(sorted(_VALID_ACTIONS))
-        raise PolicyError(f"{context}.action must be one of: {accepted}; got {action!r}")
+        raise PolicyError(f"`{context}.action` must be one of: {accepted}; got {action!r}")
 
     return Rule(
         name=name,

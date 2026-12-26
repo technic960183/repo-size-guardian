@@ -23,8 +23,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-import yaml
-
 from repo_size_guardian import main as main_module
 from repo_size_guardian.report_file import REPORT_FILE_ENV, parse_report
 from tests.test_base import GitRepoTestBase, isolate_github_environment
@@ -79,7 +77,7 @@ class TestCleanAndViolatingPR(GitRepoTestBase):
         self.assertEqual(exit_code, 1)
         self.assertIn('big.bin', stdout)
         self.assertIn('ERROR', stdout)
-        self.assertIn('Binary file size', stdout)
+        self.assertIn('Binary file over the 100 KB limit', stdout)
 
 
 class TestDisallowExtensionsInput(GitRepoTestBase):
@@ -99,7 +97,7 @@ class TestDisallowExtensionsInput(GitRepoTestBase):
         ])
 
         self.assertEqual(exit_code, 1)
-        self.assertIn("File extension '.exe' is disallowed", stdout)
+        self.assertIn(".exe files aren't allowed", stdout)
 
     def test_extension_not_in_the_list_passes(self):
         self.helper.commit_file('a.txt', 'just text', 'Add a text file')
@@ -160,8 +158,8 @@ class TestQuickStartRuleOrder(GitRepoTestBase):
         self.assertEqual(exit_code, 1)
         entry_line = next(
             line for line in stdout.splitlines() if 'a.exe' in line and 'ERROR' in line)
-        self.assertIn("File extension '.exe' is disallowed", entry_line)
-        self.assertIn('Text file size', entry_line)
+        self.assertIn(".exe files aren't allowed", entry_line)
+        self.assertIn('Text file over the 1 KB limit', entry_line)
         self.assertIn('[rules: disallow_extensions, max_text_size_kb]', entry_line)
 
 
@@ -182,11 +180,8 @@ class TestPolicyAndInputsConflict(GitRepoTestBase):
         ])
         self.assertEqual(exit_code, 2)
         self.assertIn(
-            "Policy file 'policy.yml' can't be combined with the "
-            "max_text_size_kb input(s)", stderr)
-        self.assertIn(
-            "Remove the input(s) from the workflow, or add these rules to "
-            "the policy file:", stderr)
+            "The policy file `policy.yml` can't be used together with these "
+            "inputs: `max_text_size_kb`. Remove one or the other.", stderr)
 
     def test_an_empty_policy_file_still_conflicts(self):
         self.helper.create_file('empty_policy.yml', '')
@@ -195,7 +190,7 @@ class TestPolicyAndInputsConflict(GitRepoTestBase):
             '--policy-path', 'empty_policy.yml', '--max-binary-size-kb', '100',
         ])
         self.assertEqual(exit_code, 2)
-        self.assertIn("Policy file 'empty_policy.yml' can't be combined", stderr)
+        self.assertIn("The policy file `empty_policy.yml` can't be used together", stderr)
 
     def test_message_lists_every_set_input_in_table_order(self):
         exit_code, _stdout, stderr = run_cli([
@@ -207,37 +202,7 @@ class TestPolicyAndInputsConflict(GitRepoTestBase):
         ])
         self.assertEqual(exit_code, 2)
         self.assertIn(
-            "disallow_extensions, max_text_size_kb, max_binary_size_kb input(s)", stderr)
-
-    def test_printed_rules_parse_back_into_an_equivalent_policy(self):
-        exit_code, _stdout, stderr = run_cli([
-            '--base-ref', 'main', '--head-ref', 'feature',
-            '--policy-path', 'policy.yml',
-            '--disallow-extensions', 'exe, dll',
-            '--max-text-size-kb', '500',
-            '--max-binary-size-kb', '200',
-        ])
-        self.assertEqual(exit_code, 2)
-
-        yaml_block = stderr.split('policy file:\n\n', 1)[1]
-        data = yaml.safe_load(yaml_block)
-        self.assertEqual(len(data['rules']), 3)
-        by_id = {rule['id']: rule for rule in data['rules']}
-
-        self.assertEqual(by_id['disallow_extensions']['match']['extensions'], ['exe', 'dll'])
-        self.assertEqual(by_id['disallow_extensions']['action'], 'error')
-
-        self.assertEqual(by_id['max_text_size_kb']['match']['binary'], False)
-        self.assertEqual(by_id['max_text_size_kb']['match']['size'], '> 500 KB')
-
-        self.assertEqual(by_id['max_binary_size_kb']['match']['binary'], True)
-        self.assertEqual(by_id['max_binary_size_kb']['match']['size'], '> 200 KB')
-
-        # The printed policy must itself be valid -- i.e. loadable by the
-        # same schema this run just rejected the combination against.
-        from repo_size_guardian.rule_engine import Policy
-        policy = Policy.from_dict(data)
-        self.assertEqual(len(policy.rules), 3)
+            "inputs: `disallow_extensions`, `max_text_size_kb`, `max_binary_size_kb`.", stderr)
 
     def test_no_conflict_when_policy_file_does_not_exist(self):
         exit_code, stdout, _stderr = run_cli([
@@ -253,7 +218,7 @@ class TestPolicyAndInputsConflict(GitRepoTestBase):
             '--policy-path', 'policy.yml',
         ])
         self.assertEqual(exit_code, 0)
-        self.assertIn('No violations found', stdout)
+        self.assertIn('Nothing was checked', stdout)
 
     def test_conflict_is_checked_before_any_git_work(self):
         # A base ref that cannot possibly resolve; if the conflict check
@@ -264,7 +229,7 @@ class TestPolicyAndInputsConflict(GitRepoTestBase):
             '--policy-path', 'policy.yml', '--max-text-size-kb', '500',
         ])
         self.assertEqual(exit_code, 2)
-        self.assertIn("can't be combined", stderr)
+        self.assertIn("can't be used together", stderr)
 
 
 class TestFailOnSeverity(GitRepoTestBase):
@@ -325,6 +290,10 @@ class TestUploadReport(GitRepoTestBase):
         self.assertEqual([item.path for item in report.files], ['a.exe'])
         self.assertEqual(report.policy_path, '.github/repo-size-guardian.yml')
 
+    def test_report_says_when_there_were_no_rules(self):
+        _exit_code, report = self._scan('--disallow-extensions', '')
+        self.assertEqual(report.missing_rules, 'no_policy')
+
     def test_turned_off(self):
         self.assertEqual(self._scan('--upload-report', 'false'), (1, None))
 
@@ -380,9 +349,9 @@ class TestTransientPolicyRule(GitRepoTestBase):
 
         self.assertEqual(exit_code, 1)
         self.assertIn('scratch.txt', stdout)
-        self.assertIn("Matched rule 'no-transient-files'", stdout)
+        self.assertIn("Matches the rule 'no-transient-files'", stdout)
 
-    def test_report_carries_the_history_rewrite_note(self):
+    def test_report_says_an_earlier_commit_still_contains_it(self):
         self.helper.commit_file('scratch.txt', 'temporary content', 'Add scratch')
         self.helper.delete_file('scratch.txt', 'Remove scratch again')
 
@@ -393,8 +362,7 @@ class TestTransientPolicyRule(GitRepoTestBase):
 
         self.assertEqual(exit_code, 1)
         self.assertIn(
-            'This version of scratch.txt was removed or replaced later in '
-            'this pull request, but it stays in the history.', stdout)
+            'Deleted later, but an earlier commit still contains it.', stdout)
 
     def test_a_file_that_stays_passes(self):
         self.helper.commit_file('keep.txt', 'stays around', 'Add a file that stays')
@@ -538,7 +506,7 @@ class TestShallowClonePreflight(unittest.TestCase):
         exit_code, _stdout, stderr = run_cli(['--base-ref', 'HEAD~1', '--head-ref', 'HEAD'])
         self.assertEqual(exit_code, 2)
         self.assertIn('fetch-depth: 0', stderr)
-        self.assertIn('shallow', stderr.lower())
+        self.assertIn('full history', stderr)
 
     def test_shallow_clone_emits_error_annotation_without_bug_wording(self):
         # A shallow clone is a configuration mistake (missing
@@ -565,8 +533,8 @@ class TestShallowClonePreflight(unittest.TestCase):
             self.assertIn('## Repo Size Guardian', summary)
             self.assertIn('**Status:** Configuration error', summary)
             self.assertIn('fetch-depth: 0', summary)
-            self.assertIn("this repository's repo-size-guardian setup", summary)
-            self.assertIn('A maintainer needs to fix it', summary)
+            self.assertIn('fetch-depth: 0\n\nThis is a problem with the repo-size-guardian setup',
+                          summary)
 
 
 class TestMalformedPolicy(GitRepoTestBase):
@@ -631,7 +599,7 @@ class TestEmptyConfigWarning(GitRepoTestBase):
 
         self.assertEqual(exit_code, 0)
         self.assertIn('::warning::', stdout)
-        self.assertIn('nothing is being enforced', stdout.lower())
+        self.assertIn('Nothing was checked: there is no policy file at', stdout)
 
     def test_configured_thresholds_suppress_the_warning(self):
         self.helper.commit_file('README.md', 'hello', 'Base commit')
@@ -688,7 +656,7 @@ class TestEmptyConfigWarning(GitRepoTestBase):
 
         self.assertEqual(exit_code, 0)
         self.assertIn('::warning::', stdout)
-        self.assertIn('nothing is being enforced', stdout.lower())
+        self.assertIn('Nothing was checked: the policy file `policy.yml` has no rules.', stdout)
 
 
 class TestResolveRefs(unittest.TestCase):
@@ -791,17 +759,14 @@ class TestResolveRefs(unittest.TestCase):
                 main_module.resolve_refs(self._args())
         message = str(caught.exception)
         self.assertIn('pull_request', message)
-        self.assertIn("'push'", message)
+        self.assertIn('the push event', message)
         self.assertIn('on: pull_request', message)
 
-    def test_unknown_event_name_falls_back_to_a_generic_message(self):
-        # No $GITHUB_EVENT_NAME at all (e.g. a bare local/CI invocation with
-        # no other resolution source available) must not crash building the
-        # message, and should still mention that only pull_request works.
+    def test_without_an_event_the_error_names_the_command_line_option(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(main_module.ConfigError) as caught:
                 main_module.resolve_refs(self._args())
-        self.assertIn('pull_request', str(caught.exception))
+        self.assertIn('`--base-ref`', str(caught.exception))
 
 
 class TestNonPullRequestEventCli(GitRepoTestBase):
@@ -819,44 +784,37 @@ class TestNonPullRequestEventCli(GitRepoTestBase):
 
         self.assertEqual(exit_code, 2)
         self.assertIn('pull_request', stderr)
-        self.assertIn("'push'", stderr)
+        self.assertIn('the push event', stderr)
 
 
-class TestBooleanParsing(unittest.TestCase):
-    """--dedupe-blobs/--annotate-pr arrive as strings and must be parsed as such."""
+class TestBoolean(unittest.TestCase):
+    """Boolean inputs arrive as strings and must be parsed as such."""
+
+    parse = staticmethod(main_module._boolean('dedupe_blobs'))
 
     def test_true_like_values(self):
         for value in ('true', 'True', 'TRUE', '1', 'yes', 'YES'):
-            self.assertTrue(main_module._parse_bool(value, '--x'), msg=value)
+            self.assertIs(self.parse(value), True, msg=value)
 
     def test_false_like_values(self):
         for value in ('false', 'False', 'FALSE', '0', 'no', 'NO'):
-            self.assertFalse(main_module._parse_bool(value, '--x'), msg=value)
-
-    def test_invalid_value_raises_config_error(self):
-        with self.assertRaises(main_module.ConfigError):
-            main_module._parse_bool('nope', '--dedupe-blobs')
+            self.assertIs(self.parse(value), False, msg=value)
 
 
-class TestParseExtensionList(unittest.TestCase):
-    """--disallow-extensions splits on commas and/or whitespace."""
+class TestExtensionList(unittest.TestCase):
+    """`disallow_extensions` splits on commas and/or whitespace."""
 
-    def test_comma_separated(self):
-        self.assertEqual(main_module._parse_extension_list('exe,dll,zip'), ['exe', 'dll', 'zip'])
-
-    def test_comma_and_whitespace(self):
-        self.assertEqual(main_module._parse_extension_list('exe, dll, zip'), ['exe', 'dll', 'zip'])
-
-    def test_whitespace_only(self):
-        self.assertEqual(main_module._parse_extension_list('exe   dll'), ['exe', 'dll'])
+    def test_separators(self):
+        for value in ('exe,dll', 'exe, dll', 'exe   dll', ' , exe ,, dll ,'):
+            self.assertEqual(main_module._extension_list(value), ['exe', 'dll'], msg=value)
 
     def test_leading_dots_preserved_for_later_matching(self):
         # matches_extension itself is dot-insensitive; the split just keeps
         # whatever was written.
-        self.assertEqual(main_module._parse_extension_list('.exe, .dll'), ['.exe', '.dll'])
+        self.assertEqual(main_module._extension_list('.exe, .dll'), ['.exe', '.dll'])
 
-    def test_extra_separators_collapse(self):
-        self.assertEqual(main_module._parse_extension_list(' , exe ,, dll ,'), ['exe', 'dll'])
+    def test_empty_value_is_not_set(self):
+        self.assertEqual(main_module._extension_list(''), [])
 
 
 class TestDiffModeUsesMergeBase(GitRepoTestBase):
@@ -952,7 +910,7 @@ class TestHistoryModeIgnoresBaseBranchFiles(GitRepoTestBase):
     def test_base_branch_merged_into_pr(self):
         self._merge_newer_main_into_pr()
         exit_code, stdout = self._scan('--base-ref', 'main', '--head-ref', 'pr')
-        self.assertIn('Commits scanned: 2  |  Blobs scanned: 1 ', stdout)
+        self.assertIn('Commits scanned: 2  |  File changes: 1\n', stdout)
         self.assertEqual(exit_code, 0)
 
     def test_event_base_sha_older_than_the_merged_base_branch(self):
@@ -967,7 +925,7 @@ class TestHistoryModeIgnoresBaseBranchFiles(GitRepoTestBase):
         env = {'GITHUB_EVENT_PATH': handle.name, 'GITHUB_BASE_REF': 'main'}
         with mock.patch.dict(os.environ, env):
             exit_code, stdout = self._scan()
-        self.assertIn('Commits scanned: 2  |  Blobs scanned: 1 ', stdout)
+        self.assertIn('Commits scanned: 2  |  File changes: 1\n', stdout)
         self.assertEqual(exit_code, 0)
 
     def test_same_branch_merged_into_both_sides(self):
@@ -985,7 +943,7 @@ class TestHistoryModeIgnoresBaseBranchFiles(GitRepoTestBase):
         self.assertEqual(len(merge_bases), 2)
 
         exit_code, stdout = self._scan('--base-ref', 'main', '--head-ref', 'pr')
-        self.assertIn('Commits scanned: 2  |  Blobs scanned: 1 ', stdout)
+        self.assertIn('Commits scanned: 2  |  File changes: 1\n', stdout)
         self.assertEqual(exit_code, 0)
 
     def _build_random_history(self, rng, prefix):
@@ -1091,7 +1049,7 @@ class TestCommitsScannedCount(GitRepoTestBase):
             '--base-ref', 'main', '--head-ref', 'feature',
             '--scan-mode', 'diff', '--max-text-size-kb', '1000',
         ])
-        self.assertIn('Commits scanned: 2', stdout)
+        self.assertIn('Commits: 2  |', stdout)
 
 
 class TestReportOrdering(GitRepoTestBase):
@@ -1131,8 +1089,7 @@ class TestNoMergeBase(GitRepoTestBase):
             '--base-ref', 'main', '--head-ref', 'unrelated',
         ])
         self.assertEqual(exit_code, 2)
-        self.assertIn('merge base', stderr.lower())
-        self.assertIn('fetch-depth: 0', stderr)
+        self.assertIn('`main` and `unrelated` have no commit in common', stderr)
 
 
 class TestMissingCommitInCheckout(GitRepoTestBase):
@@ -1140,10 +1097,8 @@ class TestMissingCommitInCheckout(GitRepoTestBase):
     A PR head (or base) SHA named in the event payload but absent from
     this checkout -- e.g. a stale `refs/pull/N/merge` ref after a push
     that conflicts with the base branch -- gets a specific, correctly
-    targeted message. Without this, `git merge-base` fails the same way
-    it would for genuinely unrelated histories, and the generic
-    fetch-depth: 0 / force-push message sends the reader looking at the
-    wrong thing entirely.
+    targeted message. `git merge-base` alone fails the same way it would
+    for genuinely unrelated histories.
     """
 
     def _run_with_event(self, base_sha, head_sha):
@@ -1162,92 +1117,92 @@ class TestMissingCommitInCheckout(GitRepoTestBase):
         with mock.patch.dict(os.environ, {'GITHUB_EVENT_PATH': event_path}, clear=False):
             return run_cli([])
 
-    def test_missing_head_sha_gets_specific_message(self):
+    def test_missing_head_sha_asks_the_author_to_push(self):
         base_sha = self.helper.commit_file('README.md', 'hello', 'Base commit')
         missing_head_sha = 'f' * 40  # syntactically valid, never committed
 
-        exit_code, _stdout, stderr = self._run_with_event(base_sha, missing_head_sha)
+        exit_code, stdout, stderr = self._run_with_event(base_sha, missing_head_sha)
 
         self.assertEqual(exit_code, 2)
-        self.assertIn(missing_head_sha, stderr)
-        self.assertIn('not present in this checkout', stderr)
-        self.assertIn('stale', stderr.lower())
-        self.assertIn('merge ref', stderr.lower())
-        # Must not send the reader chasing the unrelated fetch-depth fix.
-        self.assertNotIn('fetch-depth', stderr)
+        self.assertIn(f"The commit to scan, `{missing_head_sha}`, isn't in this checkout", stderr)
+        self.assertIn('Resolve any conflicts', stderr)
+        self.assertIn('::error::', stdout)
+        # The author can fix this one, so it must not blame the setup.
+        self.assertNotIn('ask a maintainer', stdout)
 
-    def test_missing_base_sha_gets_specific_message(self):
+    def test_missing_base_sha(self):
         head_sha = self.helper.commit_file('README.md', 'hello', 'Head commit')
         missing_base_sha = 'e' * 40  # syntactically valid, never committed
 
-        exit_code, _stdout, stderr = self._run_with_event(missing_base_sha, head_sha)
+        exit_code, stdout, stderr = self._run_with_event(missing_base_sha, head_sha)
 
         self.assertEqual(exit_code, 2)
-        self.assertIn(missing_base_sha, stderr)
-        self.assertIn('not present in this checkout', stderr)
-        self.assertIn('force-pushed', stderr.lower())
-        self.assertNotIn('fetch-depth', stderr)
+        self.assertIn(f"The base commit, `{missing_base_sha}`, isn't in this checkout", stderr)
+        self.assertIn('ask a maintainer', stdout)
+
+    def test_wrong_input_is_named(self):
+        self.helper.commit_file('README.md', 'hello', 'Base commit')
+        for argv, name in ((['--base-ref', 'mian'], 'base_ref'),
+                           (['--base-ref', 'main', '--head-ref', 'mian'], 'head_ref')):
+            exit_code, _stdout, stderr = run_cli(argv)
+            self.assertEqual(exit_code, 2)
+            self.assertIn(f"`{name}` is set to `mian`, which isn't in this checkout", stderr)
 
 
-class TestArgValidation(GitRepoTestBase):
-    """A handful of inputs are typos that must not degrade silently."""
+class TestNotARepository(unittest.TestCase):
+    """Running without a checkout says to add one."""
 
-    def setUp(self):
-        super().setUp()
+    def test_missing_checkout(self):
+        isolate_github_environment(self)
+        original_cwd = os.getcwd()
+        self.addCleanup(os.chdir, original_cwd)
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            exit_code, _stdout, stderr = run_cli(['--max-text-size-kb', '1'])
+            os.chdir(original_cwd)
+        self.assertEqual(exit_code, 2)
+        self.assertIn('Add an `actions/checkout` step', stderr)
+
+
+class TestInputValidation(GitRepoTestBase):
+    """
+    A bad input value is a configuration error that names the input, with an
+    annotation, rather than argparse's `usage:` block.
+    """
+
+    def test_messages(self):
+        cases = {
+            ('--fail-on', 'warning'): "`fail_on` must be `error` or `any`, got 'warning'",
+            ('--scan-mode', 'full'): "`scan_mode` must be `history` or `diff`, got 'full'",
+            ('--dedupe-blobs', 'maybe'): "`dedupe_blobs` must be `true` or `false`, got 'maybe'",
+            # Would silently mean unlimited.
+            ('--max-annotations', '-1'): '`max_annotations` must be 0 or more, got -1',
+            ('--max-annotations', 'lots'): "`max_annotations` must be a whole number, got 'lots'",
+            # Would make every single file a violation.
+            ('--max-text-size-kb', '-5'): '`max_text_size_kb` must be 0 or more, got -5',
+            ('--max-binary-size-kb', '1MB'): "`max_binary_size_kb` must be a number, got '1MB'",
+            ('--max-binary-size-kb', 'nan'): "`max_binary_size_kb` must be a number, got 'nan'",
+            # An empty match.extensions list imposes no condition, so this
+            # would disallow every file.
+            ('--disallow-extensions', ' , '):
+                "`disallow_extensions` must list at least one extension, got ' , '",
+        }
+        for argv, message in cases.items():
+            with self.subTest(argv):
+                exit_code, stdout, stderr = run_cli(list(argv))
+                self.assertEqual(exit_code, 2)
+                self.assertEqual(stderr, f'repo-size-guardian: error: {message}\n')
+                self.assertIn(f'::error::repo-size-guardian: error: {message}', stdout)
+
+    def test_zero_max_annotations_is_accepted_as_unlimited(self):
         self.helper.commit_file('README.md', 'hello', 'Base commit')
         self.helper.create_branch('feature')
         self.helper.commit_file('more.txt', 'content', 'Add more')
-
-    def test_negative_max_annotations_is_a_config_error(self):
-        # `0 means unlimited` is implemented as `limit > 0`, so a negative
-        # value would silently also mean unlimited.
-        exit_code, _stdout, stderr = run_cli([
-            '--base-ref', 'main', '--head-ref', 'feature',
-            '--max-annotations', '-1',
-        ])
-        self.assertEqual(exit_code, 2)
-        self.assertIn('--max-annotations', stderr)
-
-    def test_negative_size_threshold_is_a_config_error(self):
-        # A negative threshold would make every single file a violation.
-        exit_code, _stdout, stderr = run_cli([
-            '--base-ref', 'main', '--head-ref', 'feature',
-            '--max-text-size-kb', '-5',
-        ])
-        self.assertEqual(exit_code, 2)
-        self.assertIn('--max-text-size-kb', stderr)
-
-    def test_zero_max_annotations_is_accepted_as_unlimited(self):
         exit_code, _stdout, _stderr = run_cli([
             '--base-ref', 'main', '--head-ref', 'feature',
             '--max-annotations', '0', '--max-text-size-kb', '1000',
         ])
         self.assertEqual(exit_code, 0)
-
-    def test_non_integer_max_annotations_exits_two(self):
-        with self.assertRaises(SystemExit) as caught:
-            run_cli(['--base-ref', 'main', '--head-ref', 'feature',
-                     '--max-annotations', 'lots'])
-        self.assertEqual(caught.exception.code, 2)
-
-    def test_disallow_extensions_with_no_extensions_is_a_config_error(self):
-        # An empty match.extensions list imposes NO condition, so this
-        # would otherwise silently build a rule that disallows every file.
-        exit_code, _stdout, stderr = run_cli([
-            '--base-ref', 'main', '--head-ref', 'feature',
-            '--disallow-extensions', ' , ',
-        ])
-        self.assertEqual(exit_code, 2)
-        self.assertIn('--disallow-extensions', stderr)
-        self.assertIn('no extensions', stderr)
-
-    def test_disallow_extensions_all_whitespace_is_a_config_error(self):
-        exit_code, _stdout, stderr = run_cli([
-            '--base-ref', 'main', '--head-ref', 'feature',
-            '--disallow-extensions', '   ',
-        ])
-        self.assertEqual(exit_code, 2)
-        self.assertIn('--disallow-extensions', stderr)
 
 
 class TestUnexpectedExceptionExitCode(GitRepoTestBase):
@@ -1378,8 +1333,8 @@ class TestConfigErrorAnnotation(GitRepoTestBase):
         annotation_line = next(
             line for line in stdout.splitlines() if line.startswith('::error::'))
         self.assertIn('bad_policy.yml', annotation_line)
-        self.assertIn("this repository's repo-size-guardian setup", annotation_line)
-        self.assertIn('A maintainer needs to fix it', annotation_line)
+        self.assertIn('%0A%0AThis is a problem with the repo-size-guardian setup', annotation_line)
+        self.assertIn('ask a maintainer to fix it', annotation_line)
         # Must not steer the user toward filing a bug report -- this is
         # their configuration to fix, not ours.
         self.assertNotIn('bug', annotation_line.lower())
@@ -1400,7 +1355,7 @@ class TestConfigErrorAnnotation(GitRepoTestBase):
         self.assertIn('::error::', stdout)
         annotation_line = next(
             line for line in stdout.splitlines() if line.startswith('::error::'))
-        self.assertIn('--max-text-size-kb', annotation_line)
+        self.assertIn('`max_text_size_kb`', annotation_line)
         self.assertNotIn('bug', annotation_line.lower())
         self.assertNotIn('repo-size-guardian/issues', annotation_line)
 
@@ -1454,9 +1409,9 @@ class TestMimeMatchingUnavailableWarning(GitRepoTestBase):
 
 class TestTransientMatchingUnavailableWarning(GitRepoTestBase):
     """
-    `transient`/`transient_version` can never hold in scan_mode: diff, which
-    only ever sees the final net diff -- exactly what already collapses away
-    the file versions those keys exist to catch.
+    `transient: true` and `transient_version: true` can never hold in
+    scan_mode: diff, which only ever sees the final net diff -- exactly what
+    already collapses away the file versions they exist to catch.
     """
 
     def setUp(self):
@@ -1478,8 +1433,8 @@ class TestTransientMatchingUnavailableWarning(GitRepoTestBase):
         # nothing left to flag -- the warning is the only signal.
         self.assertEqual(exit_code, 0)
         self.assertIn('::warning::', stdout)
-        self.assertEqual(stdout.count("scan_mode is 'diff'"), 1)
-        self.assertIn('Use scan_mode: history', stdout)
+        self.assertEqual(stdout.count('match nothing with `scan_mode: diff`'), 1)
+        self.assertIn('Use `scan_mode: history`', stdout)
 
     def test_warns_once_in_diff_mode_when_a_rule_uses_transient_version(self):
         self.helper.create_file('policy.yml', (
@@ -1489,7 +1444,7 @@ class TestTransientMatchingUnavailableWarning(GitRepoTestBase):
             '--base-ref', 'main', '--head-ref', 'feature',
             '--scan-mode', 'diff', '--policy-path', 'policy.yml',
         ])
-        self.assertEqual(stdout.count("scan_mode is 'diff'"), 1)
+        self.assertEqual(stdout.count('match nothing with `scan_mode: diff`'), 1)
 
     def test_warns_only_once_when_a_rule_uses_both_keys(self):
         self.helper.create_file('policy.yml', (
@@ -1499,7 +1454,7 @@ class TestTransientMatchingUnavailableWarning(GitRepoTestBase):
             '--base-ref', 'main', '--head-ref', 'feature',
             '--scan-mode', 'diff', '--policy-path', 'policy.yml',
         ])
-        self.assertEqual(stdout.count("scan_mode is 'diff'"), 1)
+        self.assertEqual(stdout.count('match nothing with `scan_mode: diff`'), 1)
 
     def test_no_warning_when_the_policy_does_not_use_transient(self):
         self.helper.create_file('policy.yml', (
@@ -1509,7 +1464,17 @@ class TestTransientMatchingUnavailableWarning(GitRepoTestBase):
             '--base-ref', 'main', '--head-ref', 'feature',
             '--scan-mode', 'diff', '--policy-path', 'policy.yml',
         ])
-        self.assertNotIn("scan_mode is 'diff'", stdout)
+        self.assertNotIn('match nothing with `scan_mode: diff`', stdout)
+
+    def test_no_warning_for_the_value_that_always_holds(self):
+        self.helper.create_file('policy.yml', (
+            "rules:\n  - match: {transient: false, extensions: [\"exe\"]}\n    action: error\n"
+        ))
+        _exit_code, stdout, _stderr = run_cli([
+            '--base-ref', 'main', '--head-ref', 'feature',
+            '--scan-mode', 'diff', '--policy-path', 'policy.yml',
+        ])
+        self.assertNotIn('match nothing', stdout)
 
     def test_no_warning_in_history_mode(self):
         self.helper.create_file('policy.yml', (
@@ -1519,7 +1484,7 @@ class TestTransientMatchingUnavailableWarning(GitRepoTestBase):
             '--base-ref', 'main', '--head-ref', 'feature',
             '--scan-mode', 'history', '--policy-path', 'policy.yml',
         ])
-        self.assertNotIn("scan_mode is 'diff'", stdout)
+        self.assertNotIn('match nothing with `scan_mode: diff`', stdout)
 
 
 if __name__ == '__main__':

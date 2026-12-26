@@ -78,6 +78,7 @@ class TestHistoryModeShrunkUnderSameName(GitRepoTestBase):
 
         self.assertFalse(big_blob.is_transient)
         self.assertTrue(big_blob.is_transient_version)
+        self.assertEqual(big_blob.later_change, 'changed')
 
     def test_final_version_is_neither(self):
         base = self.helper.commit_file('base.txt', 'base', 'Base commit')
@@ -91,6 +92,7 @@ class TestHistoryModeShrunkUnderSameName(GitRepoTestBase):
 
         self.assertFalse(small_blob.is_transient)
         self.assertFalse(small_blob.is_transient_version)
+        self.assertIsNone(small_blob.later_change)
 
 
 class TestHistoryModeRestoredToOriginalContent(GitRepoTestBase):
@@ -126,6 +128,22 @@ class TestHistoryModeRestoredToOriginalContent(GitRepoTestBase):
 
         self.assertFalse(restored_blob.is_transient)
         self.assertFalse(restored_blob.is_transient_version)
+
+
+class TestHistoryModeBaseFileDeleted(GitRepoTestBase):
+    """A file already on the base branch, changed and then deleted."""
+
+    def test_changed_version_counts_as_deleted_later(self):
+        base = self.helper.commit_file('data.bin', 'original', 'Base commit')
+        self.helper.create_branch('feature')
+        change = self.helper.commit_file('data.bin', 'X' * 1000, 'Grow it')
+        head = self.helper.delete_file('data.bin', 'Delete it')
+        blob = make_blob('data.bin', get_blob_sha_at_commit(change, 'data.bin'), change)
+
+        augment_blob_objects_with_transience([blob], 'history', base, head)
+
+        self.assertFalse(blob.is_transient)
+        self.assertEqual(blob.later_change, 'deleted')
 
 
 class TestHistoryModeUnchangedFile(GitRepoTestBase):

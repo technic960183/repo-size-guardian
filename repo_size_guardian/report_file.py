@@ -2,9 +2,9 @@
 The JSON report that carries a scan's result to the comment action.
 
 The scan runs with a read-only token on a pull request from a fork, so it
-cannot comment on the pull request itself. Instead it writes this file, `action.yml` uploads it as an artifact, and
-`comment/action.yml` reads it back in a separate workflow that is allowed to
-comment (see `comment.py`).
+cannot comment on the pull request itself. Instead it writes this file,
+`action.yml` uploads it as an artifact, and `comment/action.yml` reads it back
+in a separate workflow that is allowed to comment (see `comment.py`).
 
 The file holds data only, never Markdown: a pull request can change the
 workflow that produces it, so the reader must be able to check every field
@@ -15,10 +15,10 @@ import json
 import os
 import sys
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Collection, Dict, List, Optional, Sequence
 
 from .models import ReportEntry
-from .reporting import append_to_file
+from .reporting import LATER_CHANGE_NOTES, MISSING_RULES_REASONS, ScanStats, append_to_file
 
 #: Set by action.yml. Unset when running locally, which disables the report.
 REPORT_FILE_ENV = 'REPO_SIZE_GUARDIAN_REPORT_FILE'
@@ -30,7 +30,6 @@ _FORMAT_VERSION = 1
 _MAX_PATH_LENGTH = 4096
 _MAX_REASONS = 20
 _MAX_REASON_LENGTH = 500
-_SEVERITIES = ('error', 'warn')
 
 
 class ReportFormatError(Exception):
@@ -47,14 +46,15 @@ class ReportedFile:
         severity: The highest severity among its versions.
         size_bytes: The size of its largest violating version, if known.
         reasons: The violation messages, one per rule that matched.
-        removed_later: True when none of its violating versions is left at
-            the end of the pull request.
+        later_change: `'deleted'` or `'changed'` if none of its violating
+            versions is left at the end of the pull request, depending on
+            whether the path is still there; None if one is left.
     """
     path: str
     severity: str
     size_bytes: Optional[int] = None
     reasons: List[str] = field(default_factory=list)
-    removed_later: bool = False
+    later_change: Optional[str] = None
 
 
 @dataclass
@@ -64,38 +64,50 @@ class ScanReport:
 
     Attributes:
         failed: Whether the violations fail the job.
+        fail_on: The `fail_on` input: `'error'` or `'any'`.
+        scan_mode: `'history'` or `'diff'`.
         file_count: Number of violating paths, including any not in `files`.
+        error_file_count: How many of them have an error.
         files: The first `MAX_FILES` violating paths, errors first, then
             largest first.
         policy_path: The `policy_path` input, whether or not the file exists.
+        missing_rules: Why there was no rule to apply, as a key of
+            `reporting.MISSING_RULES_REASONS`, or None if there was one.
         pull_request: The pull request's number, if known.
     """
     failed: bool
+    fail_on: str
+    scan_mode: str
     file_count: int
+    error_file_count: int
     files: List[ReportedFile]
     policy_path: str
+    missing_rules: Optional[str] = None
     pull_request: Optional[int] = None
 
 
 def _merge_versions(path: str, entries: Sequence[ReportEntry]) -> ReportedFile:
     """Merge every violating version of one path into a `ReportedFile`."""
     by_size = sorted(entries, key=lambda entry: entry.size_bytes or 0, reverse=True)
-    # Each rule is quoted once, for the largest version it matched, since
-    # its message usually contains the size.
+    # Each rule is quoted once.
     reasons: Dict[str, str] = {}
     for entry in by_size:
         for violation in entry.violations:
             reasons.setdefault(violation.rule_name, violation.message)
+    # Whether the path itself is still there is the same for every version, so
+    # they can only differ in whether this one is what's left.
+    later_changes = [entry.blob.later_change for entry in entries]
     return ReportedFile(
         path=path,
         severity='error' if any(e.severity == 'error' for e in entries) else 'warn',
         size_bytes=by_size[0].size_bytes,
         reasons=[reason[:_MAX_REASON_LENGTH] for reason in reasons.values()][:_MAX_REASONS],
-        removed_later=all(entry.blob.is_transient_version for entry in entries),
+        later_change=later_changes[0] if all(later_changes) else None,
     )
 
 
-def build_report(entries: Sequence[ReportEntry], failed: bool, policy_path: str,
+def build_report(entries: Sequence[ReportEntry], failed: bool, fail_on: str,
+                 stats: ScanStats, policy_path: str,
                  pull_request: Optional[int] = None) -> ScanReport:
     """
     Build the report for a finished scan.
@@ -103,6 +115,8 @@ def build_report(entries: Sequence[ReportEntry], failed: bool, policy_path: str,
     Args:
         entries: Report entries found during the scan.
         failed: Whether the violations fail the job.
+        fail_on: The `fail_on` input.
+        stats: What the scan covered.
         policy_path: The `policy_path` input.
         pull_request: The pull request's number, if known.
 
@@ -115,8 +129,17 @@ def build_report(entries: Sequence[ReportEntry], failed: bool, policy_path: str,
 
     files = [_merge_versions(path, versions) for path, versions in by_path.items()]
     files.sort(key=lambda item: (item.severity != 'error', -(item.size_bytes or 0), item.path))
-    return ScanReport(failed=failed, file_count=len(files), files=files[:MAX_FILES],
-                      policy_path=policy_path, pull_request=pull_request)
+    return ScanReport(
+        failed=failed,
+        fail_on=fail_on,
+        scan_mode=stats.scan_mode,
+        file_count=len(files),
+        error_file_count=sum(item.severity == 'error' for item in files),
+        files=files[:MAX_FILES],
+        policy_path=policy_path,
+        missing_rules=stats.missing_rules,
+        pull_request=pull_request,
+    )
 
 
 def write_report(report: ScanReport, github_output_path: Optional[str] = None) -> None:
@@ -154,22 +177,28 @@ def _get(data: Dict[str, Any], key: str, expected: type, optional: bool = False)
     return value
 
 
+def _get_choice(data: Dict[str, Any], key: str, choices: Collection[str],
+                optional: bool = False) -> Any:
+    """Return `data[key]`, checking that it is one of `choices`."""
+    value = _get(data, key, str, optional)
+    if value is not None and value not in choices:
+        raise ReportFormatError(f"unknown '{key}': {value!r}")
+    return value
+
+
 def _parse_file(data: Any) -> ReportedFile:
     """Check one item of the report's `files` list."""
     if not isinstance(data, dict):
         raise ReportFormatError("each item of 'files' must be an object")
-    severity = _get(data, 'severity', str)
-    if severity not in _SEVERITIES:
-        raise ReportFormatError(f"unknown severity {severity!r}")
     reasons = _get(data, 'reasons', list)
     if not all(isinstance(reason, str) for reason in reasons):
         raise ReportFormatError("'reasons' must be a list of strings")
     return ReportedFile(
         path=_get(data, 'path', str)[:_MAX_PATH_LENGTH],
-        severity=severity,
+        severity=_get_choice(data, 'severity', ('error', 'warn')),
         size_bytes=_get(data, 'size_bytes', int, optional=True),
         reasons=[reason[:_MAX_REASON_LENGTH] for reason in reasons[:_MAX_REASONS]],
-        removed_later=_get(data, 'removed_later', bool),
+        later_change=_get_choice(data, 'later_change', LATER_CHANGE_NOTES, optional=True),
     )
 
 
@@ -193,10 +222,16 @@ def parse_report(text: str) -> ScanReport:
     if not isinstance(data, dict) or data.get('version') != _FORMAT_VERSION:
         raise ReportFormatError(f'not a version {_FORMAT_VERSION} report')
     files = [_parse_file(item) for item in _get(data, 'files', list)[:MAX_FILES]]
+    file_count = max(_get(data, 'file_count', int), len(files))
+    listed_errors = sum(item.severity == 'error' for item in files)
     return ScanReport(
         failed=_get(data, 'failed', bool),
-        file_count=max(_get(data, 'file_count', int), len(files)),
+        fail_on=_get_choice(data, 'fail_on', ('error', 'any')),
+        scan_mode=_get_choice(data, 'scan_mode', ('history', 'diff')),
+        file_count=file_count,
+        error_file_count=min(max(_get(data, 'error_file_count', int), listed_errors), file_count),
         files=files,
         policy_path=_get(data, 'policy_path', str)[:_MAX_PATH_LENGTH],
+        missing_rules=_get_choice(data, 'missing_rules', MISSING_RULES_REASONS, optional=True),
         pull_request=_get(data, 'pull_request', int, optional=True),
     )

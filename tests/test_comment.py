@@ -52,7 +52,9 @@ def make_report(files=None, **changes):
     """Build a report with one warning unless told otherwise."""
     if files is None:
         files = [ReportedFile('pic.png', 'warn', 2048, ['Picture'])]
-    values = {'failed': False, 'file_count': len(files), 'files': files,
+    values = {'failed': False, 'fail_on': 'error', 'scan_mode': 'history',
+              'file_count': len(files), 'files': files,
+              'error_file_count': sum(item.severity == 'error' for item in files),
               'policy_path': _POLICY, 'pull_request': 4}
     values.update(changes)
     return ScanReport(**values)
@@ -237,26 +239,56 @@ class TestFormatComment(unittest.TestCase):
 
     def test_warnings_do_not_fail_the_check(self):
         text = comment.format_comment(make_report(), make_run())
-        self.assertIn('### ⚠️ Repo Size Guardian: 1 file to check', text)
-        self.assertIn("don't fail the check", text)
-        self.assertIn('| ⚠️ | `pic.png` | 2.0 KB | Picture |', text)
-        self.assertIn('[Details and how to fix](https://github.test/run/99) · Scanned ddddddd', text)
+        self.assertIn('### ⚠️ Repo Size Guardian: 1 file with warnings\n', text)
+        self.assertIn("Warnings don't fail the check.", text)
+        self.assertIn('| ⚠️ | `pic.png` | 2.0\u00a0KB | Picture |', text)
+        self.assertIn('[Details](https://github.test/run/99) · Commit ddddddd', text)
+        self.assertNotIn('How to fix', text)
 
     def test_failed_check(self):
         files = [ReportedFile('a.exe', 'error', 1, ['Blocked']), ReportedFile('b', 'warn')]
         text = comment.format_comment(make_report(files, failed=True), make_run())
-        self.assertIn('### ❌ Repo Size Guardian: 2 files against the policy', text)
-        self.assertNotIn("don't fail the check", text)
+        self.assertIn('### ❌ Repo Size Guardian: 1 file not allowed, 1 file with warnings\n', text)
+        self.assertIn("Warnings don't fail the check.", text)
+        self.assertIn('**How to fix**\n\nDeleting or changing a file in a new commit', text)
 
-    def test_file_removed_later(self):
-        files = [ReportedFile('a', 'warn', 1, ['Picture'], True)]
-        text = comment.format_comment(make_report(files), make_run())
-        self.assertIn('Picture. Removed or replaced later in this pull request', text)
+    def test_errors_only(self):
+        files = [ReportedFile('a.exe', 'error', 1, ['Blocked'])] * 2
+        text = comment.format_comment(make_report(files, failed=True), make_run())
+        self.assertIn('### ❌ Repo Size Guardian: 2 files not allowed\n', text)
+        self.assertNotIn('Warnings', text)
+
+    def test_warnings_that_fail_the_check(self):
+        text = comment.format_comment(
+            make_report(failed=True, fail_on='any', scan_mode='diff'), make_run())
+        self.assertIn('### ❌ Repo Size Guardian: 1 file with warnings\n', text)
+        self.assertIn('Warnings fail this check too.', text)
+        self.assertIn('make them meet the rules, in a new commit.', text)
+
+    def test_file_changed_by_a_later_commit(self):
+        for later_change, note in (('deleted', 'Deleted later'), ('changed', 'Changed later')):
+            files = [ReportedFile('a', 'warn', 1, ['Picture'], later_change)]
+            text = comment.format_comment(make_report(files), make_run())
+            self.assertIn(f'Picture. {note}, but an earlier commit still contains', text)
+
+    def test_nothing_was_checked(self):
+        reasons = {
+            'empty_policy': f'The policy file `{_POLICY}` has no rules.',
+            'no_policy': f'There is no policy file at `{_POLICY}`, and no limits are set',
+        }
+        for missing_rules, reason in reasons.items():
+            text = comment.format_comment(make_report([], missing_rules=missing_rules), make_run())
+            self.assertIn('### ⚠️ Repo Size Guardian: nothing was checked\n', text)
+            self.assertIn(reason, text)
+
+    def test_clean_result_of_a_changed_workflow(self):
+        text = comment.format_comment(make_report([]), make_run(), changed_workflow=_WORKFLOW)
+        self.assertIn('### ⚠️ Repo Size Guardian: results not verified\n', text)
 
     def test_files_past_the_limit_are_counted(self):
         files = [ReportedFile(f'{index}', 'warn') for index in range(MAX_FILES)]
         text = comment.format_comment(make_report(files, file_count=MAX_FILES + 3), make_run())
-        self.assertIn('3 files more in the details.', text)
+        self.assertIn('3 more files in the details.', text)
 
     def test_changed_workflow_is_marked_unverified(self):
         text = comment.format_comment(make_report(), make_run(), changed_workflow=_WORKFLOW)
@@ -274,7 +306,7 @@ class TestFormatComment(unittest.TestCase):
             with self.subTest(path):
                 text = comment.format_comment(
                     make_report([ReportedFile(path, 'warn', 1, ['x|\ny'])]), make_run())
-                self.assertIn(f'| ⚠️ | {expected} | 1 B | x\\| y |', text)
+                self.assertIn(f'| ⚠️ | {expected} | 1\u00a0B | x\\| y |', text)
 
 
 class TestFindComment(unittest.TestCase):

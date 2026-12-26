@@ -25,7 +25,7 @@ import unittest
 import yaml
 
 from repo_size_guardian.main import _build_arg_parser
-from repo_size_guardian.reporting import ReportConfig, write_github_output
+from repo_size_guardian.reporting import ReportConfig, ScanStats, write_github_output
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ACTION_YML = os.path.join(_REPO_ROOT, 'action.yml')
@@ -106,7 +106,7 @@ class TestActionOutputsWiring(unittest.TestCase):
         handle = tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False)
         handle.close()
         self.addCleanup(os.unlink, handle.name)
-        write_github_output([], ReportConfig(github_output_path=handle.name))
+        write_github_output([], ScanStats(), ReportConfig(github_output_path=handle.name))
         with open(handle.name, 'r', encoding='utf-8') as output_file:
             written = {line.split('=', 1)[0]
                        for line in output_file.read().splitlines() if line}

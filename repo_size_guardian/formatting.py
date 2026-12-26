@@ -1,12 +1,12 @@
 """
 Shared human-readable formatting helpers.
 
-`format_size` is used both when a policy rule's `size` condition is reported
-(e.g. "58.6 KB > 50 KB") and throughout the reporting surfaces (the console
-report, the job summary table, and GitHub annotations), so a byte count
-renders the same way everywhere it appears. `short_sha` gets the same
-treatment for commit SHAs, and `format_number` for the numbers in size
-limits.
+`format_size` is used throughout the reporting surfaces (the console report,
+the job summary table, GitHub annotations and the pull request comment), so a
+byte count renders the same way everywhere it appears. `short_sha` gets the
+same treatment for commit SHAs, `format_number` for the numbers in size
+limits, `format_count` for counted nouns, and `append_sentence` for a reason
+with something added after it.
 """
 
 from typing import Optional
@@ -52,6 +52,38 @@ def format_number(value: float) -> str:
         `"1048576"`.
     """
     return '{0:f}'.format(value).rstrip('0').rstrip('.')
+
+
+def format_count(count: int, singular: str, plural: Optional[str] = None) -> str:
+    """
+    Render a count with its noun in the right form.
+
+    Args:
+        count: The number of things.
+        singular: The noun for one of them.
+        plural: The noun for any other number; `singular` plus "s" if omitted.
+
+    Returns:
+        E.g. `"1 file"` or `"3 files"`.
+    """
+    noun = singular if count == 1 else (plural or singular + 's')
+    return '{0} {1}'.format(count, noun)
+
+
+def append_sentence(text: str, sentence: str) -> str:
+    """
+    Append a sentence to text that may or may not end with punctuation.
+
+    Args:
+        text: The text so far, e.g. a rule's `description`.
+        sentence: The sentence to add.
+
+    Returns:
+        Both, separated by a period unless `text` already ends a sentence.
+    """
+    text = text.rstrip()
+    separator = ' ' if text.endswith(('.', '!', '?', '。', '！', '？')) else '. '
+    return text + separator + sentence
 
 
 def short_sha(sha: Optional[str], length: int = 7) -> str:

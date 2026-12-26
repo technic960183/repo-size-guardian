@@ -14,8 +14,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional, Sequence, TextIO
 
-from .formatting import format_size, short_sha
-from .models import ReportEntry, Violation
+from .formatting import append_sentence, format_count, format_size, short_sha
+from .models import ReportEntry
 
 #: Table/annotation truncation limit for the Markdown job summary.
 _STEP_SUMMARY_MAX_ROWS = 100
@@ -28,28 +28,33 @@ _SEVERITY_TO_ANNOTATION_COMMAND = {
     'warn': 'warning',
 }
 
-#: Reminder appended to every remediation hint. This is the single most
-#: confusing thing about a *history* scan for first-time users: the
-#: offending blob is already reachable from the branch's history, so
-#: deleting the file in a later commit changes the tree but not the
-#: history, and the violation will still be reported. Rewriting history
-#: (interactive rebase, squash, or filter-repo) is the only real fix.
-_HISTORY_NOTE = (
-    "Deleting the file in a later commit will NOT fix this — the blob is "
-    "already in this branch's history. Rewrite history instead, e.g. "
-    "`git rebase -i <base>` to drop/edit the offending commit (or squash "
-    "and force-push)."
-)
+#: Appended to a file version's reason when a later commit deleted or changed
+#: it (see `models.Blob.later_change`), since a reader who only looks at the
+#: pull request's final state would not find it.
+LATER_CHANGE_NOTES = {
+    'deleted': "Deleted later, but an earlier commit still contains it.",
+    'changed': "Changed later, but an earlier commit still contains this version.",
+}
 
-#: Appended to a report entry's reason when its file version is
-#: `transient_version` (see `models.Blob.is_transient_version`): it exists
-#: at neither the merge-base nor the head commit, so a reader who only
-#: checked out the PR's final state would never find it and might otherwise
-#: assume the report is stale.
-_TRANSIENT_VERSION_NOTE = (
-    "This version of {0} was removed or replaced later in this pull "
-    "request, but it stays in the history."
-)
+#: Why a scan had no rules to apply. `{0}` is the policy path, formatted as
+#: inline code.
+MISSING_RULES_REASONS = {
+    'empty_policy': "The policy file {0} has no rules.",
+    'no_policy': "There is no policy file at {0}, and no limits are set in the workflow.",
+}
+
+#: What it takes to pass, per scan mode. Says what has to change but not how:
+#: which Git commands fit, and where a large file should go instead, differ
+#: from one repository to the next.
+_HOW_TO_FIX = {
+    'history': (
+        "Deleting or changing a file in a new commit isn't enough, because the "
+        "earlier commit still contains it. To pass the check, rewrite the pull "
+        "request's Git history so that no commit adds a file that breaks the "
+        "rules."
+    ),
+    'diff': "Delete the files, or make them meet the rules, in a new commit.",
+}
 
 
 @dataclass
@@ -66,11 +71,12 @@ class ReportConfig:
             steps) -- and this action emits everything from a single step,
             so 10 errors/10 warnings is the real per-severity budget.
             Anything past that is dropped by GitHub itself, reportedly
-            non-deterministically, and the `::notice::` "N more
-            suppressed" line this module emits also competes for the
-            notice budget. The job summary is not subject to this cap and
-            always lists every entry. One annotation is emitted per report
-            entry (a file version), not per hit.
+            non-deterministically, and the `::notice::` line this module
+            emits about the rest also competes for the notice budget. The
+            job log always lists every entry. One annotation is emitted per
+            report entry (a file version), not per hit.
+        fail_on: The `fail_on` input: `'error'` or `'any'`.
+        policy_path: The `policy_path` input.
         step_summary_path: Path to append the Markdown job summary to.
             Defaults to the `GITHUB_STEP_SUMMARY` environment variable
             (unset/empty outside of GitHub Actions, which disables it).
@@ -80,6 +86,8 @@ class ReportConfig:
     """
     annotate_pr: bool = True
     max_annotations: int = 10
+    fail_on: str = 'error'
+    policy_path: str = '.github/repo-size-guardian.yml'
     step_summary_path: Optional[str] = field(
         default_factory=lambda: os.environ.get('GITHUB_STEP_SUMMARY') or None)
     github_output_path: Optional[str] = field(
@@ -89,17 +97,20 @@ class ReportConfig:
 @dataclass
 class ScanStats:
     """
-    Aggregate counters describing the scope of a scan, for reporting.
+    What a scan covered, for reporting.
 
     Attributes:
-        commits_scanned: Number of commits walked.
-        blobs_scanned: Number of (blob, path) entries evaluated, including
-            duplicates when deduping is disabled.
-        unique_blobs: Number of distinct blob SHAs encountered.
+        commits_scanned: Number of commits in the scanned range.
+        file_changes: Number of file changes found in it, including
+            deletions.
+        scan_mode: `'history'` or `'diff'`.
+        missing_rules: Why there was no rule to apply, as a key of
+            `MISSING_RULES_REASONS`, or None if there was at least one.
     """
     commits_scanned: int = 0
-    blobs_scanned: int = 0
-    unique_blobs: int = 0
+    file_changes: int = 0
+    scan_mode: str = 'history'
+    missing_rules: Optional[str] = None
 
 
 def _violation_count(entries: Sequence[ReportEntry]) -> int:
@@ -112,71 +123,62 @@ def _violating_file_count(entries: Sequence[ReportEntry]) -> int:
     return len({entry.path for entry in entries})
 
 
-def _build_summary_text(entries: Sequence[ReportEntry]) -> str:
+def _build_summary_text(entries: Sequence[ReportEntry], stats: ScanStats) -> str:
     """
     Build the one-line summary shared by the console report's totals line,
     the job summary's status line, and the `summary` GITHUB_OUTPUT value.
 
     Args:
         entries: Report entries found during the scan.
+        stats: What the scan covered.
 
     Returns:
-        `"No violations found"`, or
-        `"<violation_count> violation(s) in <violating_file_count> file(s)
-        (<n> error, <m> warn)"`, omitting a severity whose count is 0.
+        E.g. `"3 violations in 2 files (2 errors, 1 warning)"`, omitting a
+        severity whose count is 0; `"No violations found"`; or
+        `"Nothing was checked"` if there were no rules.
     """
+    if stats.missing_rules:
+        return "Nothing was checked"
     if not entries:
         return "No violations found"
 
     severity_counts = Counter(
         violation.severity for entry in entries for violation in entry.violations)
     counts_text = ", ".join(
-        "{0} {1}".format(count, name)
-        for name, count in sorted(severity_counts.items()) if count)
-    return "{0} violation(s) in {1} file(s) ({2})".format(
-        _violation_count(entries), _violating_file_count(entries), counts_text)
+        format_count(severity_counts[severity], noun)
+        for severity, noun in (('error', 'error'), ('warn', 'warning'))
+        if severity_counts[severity])
+    return "{0} in {1} ({2})".format(
+        format_count(_violation_count(entries), "violation"),
+        format_count(_violating_file_count(entries), "file"), counts_text)
 
 
-def remediation_hint(violation: Violation) -> str:
+def how_to_fix(scan_mode: str) -> str:
     """
-    Build a short, concrete suggestion for fixing a single hit.
-
-    The hint always states that deleting the file in a later commit does
-    not resolve a history-scan hit, since the blob remains reachable from
-    the branch's history until that history is rewritten. This is the
-    single most confusing behavior of this tool for first-time users.
+    Explain what it takes to pass a failed check.
 
     Args:
-        violation: The hit to explain.
+        scan_mode: `'history'` or `'diff'`.
 
     Returns:
-        A short, human-readable remediation suggestion.
+        Two short paragraphs, valid both as Markdown and as plain text.
     """
-    if violation.has_size_condition:
-        if violation.is_binary:
-            lead = (
-                "Large binary file — move it to Git LFS or an external "
-                "data/artifact store instead of committing it directly."
-            )
-        else:
-            lead = (
-                "Large text file — split it up or compress it, or raise "
-                "the size limit in the policy rule or input that flagged it."
-            )
-    elif violation.is_input_rule:
-        lead = (
-            "Remove the file, or change the `{0}` input if this match "
-            "isn't wanted, or switch to a policy file and add a `stop` "
-            "rule above it.".format(violation.rule_name)
-        )
-    else:
-        lead = (
-            "Remove the file, or change the policy rule `{0}` if this "
-            "match isn't wanted, or add a `stop` rule above `{0}`.".format(
-                violation.rule_name)
-        )
+    return _HOW_TO_FIX[scan_mode] + "\n\nIf a file belongs here, ask a maintainer."
 
-    return "{0} {1}".format(lead, _HISTORY_NOTE)
+
+def warnings_note(fail_on: str) -> str:
+    """
+    Say whether warnings matter for the check's result.
+
+    Args:
+        fail_on: `'error'` or `'any'`.
+
+    Returns:
+        One sentence.
+    """
+    if fail_on == 'any':
+        return "Warnings fail this check too."
+    return "Warnings don't fail the check."
 
 
 def _entry_reason(entry: ReportEntry) -> str:
@@ -185,11 +187,8 @@ def _entry_reason(entry: ReportEntry) -> str:
     joined by "; ", the same text used for the console line, the job
     summary's Reason column, and the annotation message alike.
 
-    When the entry's file version is `transient_version` (see
-    `models.Blob.is_transient_version`), a note is appended explaining that
-    it was removed or replaced later in the pull request and so exists at
-    neither the merge-base nor the head commit, but still shows up here
-    because it stays reachable from the branch's history.
+    A note is appended if a later commit deleted or changed this file
+    version (see `LATER_CHANGE_NOTES`).
 
     Args:
         entry: The report entry.
@@ -198,8 +197,8 @@ def _entry_reason(entry: ReportEntry) -> str:
         The reason text.
     """
     reason = "; ".join(violation.message for violation in entry.violations)
-    if entry.blob.is_transient_version:
-        reason += " " + _TRANSIENT_VERSION_NOTE.format(entry.path)
+    if entry.blob.later_change:
+        reason = append_sentence(reason, LATER_CHANGE_NOTES[entry.blob.later_change])
     return reason
 
 
@@ -209,6 +208,24 @@ def _entry_rule_label(entry: ReportEntry) -> str:
     if len(rule_names) == 1:
         return "rule: {0}".format(rule_names[0])
     return "rules: {0}".format(", ".join(rule_names))
+
+
+def _scan_counts(stats: ScanStats) -> str:
+    """Build the job log's line of scan counts."""
+    if stats.scan_mode == 'diff':
+        template = "Commits: {0}  |  File changes in the final diff: {1}"
+    else:
+        template = "Commits scanned: {0}  |  File changes: {1}"
+    return template.format(stats.commits_scanned, stats.file_changes)
+
+
+def _scan_sentence(stats: ScanStats) -> str:
+    """Build the job summary's sentence about what was scanned."""
+    commits = format_count(stats.commits_scanned, "commit")
+    changes = format_count(stats.file_changes, "file change")
+    if stats.scan_mode == 'diff':
+        return "Scanned the final diff of {0}: {1}.".format(commits, changes)
+    return "Scanned {0} with {1}.".format(commits, changes)
 
 
 def format_console_report(entries: Sequence[ReportEntry], stats: ScanStats) -> str:
@@ -221,7 +238,7 @@ def format_console_report(entries: Sequence[ReportEntry], stats: ScanStats) -> s
 
     Args:
         entries: Report entries found during the scan, in report order.
-        stats: Aggregate scan counters.
+        stats: What the scan covered.
 
     Returns:
         The full console report as a single string, ending in a newline.
@@ -229,8 +246,7 @@ def format_console_report(entries: Sequence[ReportEntry], stats: ScanStats) -> s
     lines = [
         "Repo Size Guardian scan report",
         "=" * 32,
-        "Commits scanned: {0}  |  Blobs scanned: {1}  |  Unique blobs: {2}".format(
-            stats.commits_scanned, stats.blobs_scanned, stats.unique_blobs),
+        _scan_counts(stats),
         "",
     ]
 
@@ -249,7 +265,7 @@ def format_console_report(entries: Sequence[ReportEntry], stats: ScanStats) -> s
 
     if entries:
         lines.append("")
-    lines.append(_build_summary_text(entries))
+    lines.append(_build_summary_text(entries, stats))
 
     return "\n".join(lines) + "\n"
 
@@ -275,75 +291,65 @@ def _escape_markdown_cell(text: str) -> str:
     )
 
 
-def format_step_summary(entries: Sequence[ReportEntry], stats: ScanStats) -> str:
+def format_step_summary(entries: Sequence[ReportEntry], stats: ScanStats,
+                        config: ReportConfig, failed: bool) -> str:
     """
     Render a GitHub-flavoured Markdown job summary for a scan.
 
+    The Commit column is left out in `scan_mode: diff`, where every entry
+    would name the head commit.
+
     Args:
         entries: Report entries found during the scan, in report order.
-        stats: Aggregate scan counters.
+        stats: What the scan covered.
+        config: Reporting configuration.
+        failed: Whether the violations fail the job.
 
     Returns:
         Markdown text intended to be appended to `GITHUB_STEP_SUMMARY`.
     """
-    lines = ["## Repo Size Guardian", ""]
-
+    lines = [
+        "## Repo Size Guardian",
+        "",
+        "**Status:** {0}  \n{1}".format(
+            _build_summary_text(entries, stats), _scan_sentence(stats)),
+        "",
+    ]
+    if stats.missing_rules:
+        lines += [MISSING_RULES_REASONS[stats.missing_rules].format(
+            "`{0}`".format(config.policy_path)), ""]
     if not entries:
-        lines.append(
-            "**Status:** No violations found  \n"
-            "Scanned {0} blob(s) across {1} commit(s) ({2} unique).".format(
-                stats.blobs_scanned, stats.commits_scanned, stats.unique_blobs)
-        )
-        lines.append("")
         return "\n".join(lines) + "\n"
 
-    lines.append(
-        "**Status:** {0}  \n"
-        "Scanned {1} blob(s) across {2} commit(s) ({3} unique).".format(
-            _build_summary_text(entries), stats.blobs_scanned,
-            stats.commits_scanned, stats.unique_blobs)
-    )
-    lines.append("")
-    lines.append("| Severity | File | Size | Reason | Rules |")
-    lines.append("| --- | --- | --- | --- | --- |")
+    if any(violation.severity == 'warn' for entry in entries for violation in entry.violations):
+        lines += [warnings_note(config.fail_on), ""]
 
-    shown = entries[:_STEP_SUMMARY_MAX_ROWS]
-    for entry in shown:
-        reason = _entry_reason(entry)
+    columns = ["Severity", "File", "Size", "Commit", "Reason", "Rules"]
+    if stats.scan_mode == 'diff':
+        columns.remove("Commit")
+    lines.append("| {0} |".format(" | ".join(columns)))
+    lines.append("| {0} |".format(" | ".join(["---"] * len(columns))))
+    for entry in entries[:_STEP_SUMMARY_MAX_ROWS]:
         rules = ", ".join(violation.rule_name for violation in entry.violations)
-        lines.append(
-            "| {severity} | `{path}` | {size} | {reason} | `{rules}` |".format(
-                severity=entry.severity.upper(),
-                path=_escape_markdown_cell(entry.path),
-                size=format_size(entry.size_bytes),
-                reason=_escape_markdown_cell(reason),
-                rules=_escape_markdown_cell(rules),
-            )
-        )
+        cells = {
+            "Severity": entry.severity.upper(),
+            "File": "`{0}`".format(_escape_markdown_cell(entry.path)),
+            "Size": format_size(entry.size_bytes),
+            "Commit": "`{0}`".format(short_sha(entry.commit_sha)),
+            "Reason": _escape_markdown_cell(_entry_reason(entry)),
+            "Rules": "`{0}`".format(_escape_markdown_cell(rules)),
+        }
+        lines.append("| {0} |".format(" | ".join(cells[column] for column in columns)))
+    lines.append("")
 
     if len(entries) > _STEP_SUMMARY_MAX_ROWS:
-        lines.append("")
-        lines.append(
-            "_... and {0} more row(s) not shown "
-            "(truncated at {1} rows)._".format(
-                len(entries) - _STEP_SUMMARY_MAX_ROWS, _STEP_SUMMARY_MAX_ROWS)
-        )
-
-    lines.append("")
-    lines.append("### How to fix")
-    lines.append("")
-
-    seen = set()
-    distinct_hints = []
-    for entry in entries:
-        for violation in entry.violations:
-            hint = remediation_hint(violation)
-            if hint not in seen:
-                seen.add(hint)
-                distinct_hints.append(hint)
-    for hint in distinct_hints:
-        lines.append("- {0}".format(hint))
-    lines.append("")
+        lines += [
+            "This table shows the first {0} of {1} results. The job log lists "
+            "all of them.".format(_STEP_SUMMARY_MAX_ROWS, len(entries)),
+            "",
+        ]
+    if failed:
+        lines += ["### How to fix", "", how_to_fix(stats.scan_mode), ""]
 
     return "\n".join(lines) + "\n"
 
@@ -388,9 +394,11 @@ def emit_annotations(entries: Sequence[ReportEntry], config: ReportConfig,
     entry with several hits gets one annotation whose message lists every
     hit. Emits nothing if `config.annotate_pr` is False. Respects
     `config.max_annotations` (0 means unlimited, and counts entries, not
-    hits); when the entry list is truncated, a final `::notice::` line
-    reports how many more were suppressed and points at the job summary for
-    the full list.
+    hits); when the entry list is truncated, a final `::notice::` line says
+    how many are missing and points at the job log, which has all of them.
+
+    Each message ends with the file's size, if known: unlike the other
+    reports, an annotation has no other place for it.
 
     Args:
         entries: Report entries found during the scan, in report order.
@@ -409,15 +417,17 @@ def emit_annotations(entries: Sequence[ReportEntry], config: ReportConfig,
     for entry in emitted:
         command = _SEVERITY_TO_ANNOTATION_COMMAND.get(entry.severity, 'error')
         file_value = _escape_annotation_property(entry.path)
-        message = _escape_annotation_message(_entry_reason(entry))
-        stream.write("::{0} file={1}::{2}\n".format(command, file_value, message))
+        message = _entry_reason(entry)
+        if entry.size_bytes is not None:
+            message = append_sentence(
+                message, "File size: {0}.".format(format_size(entry.size_bytes)))
+        stream.write("::{0} file={1}::{2}\n".format(
+            command, file_value, _escape_annotation_message(message)))
 
     if truncate:
-        suppressed = total - limit
-        stream.write(
-            "::notice::{0} more file(s) suppressed from annotations — "
-            "see the job summary for the full list\n".format(suppressed)
-        )
+        stream.write("::notice::{0}. The job log lists all of them.\n".format(
+            format_count(total - limit, "more result isn't shown as an annotation",
+                         "more results aren't shown as annotations")))
 
 
 def emit_error_annotation(message: str, stream: TextIO = sys.stdout) -> None:
@@ -483,7 +493,8 @@ def append_to_file(path: str, content: str) -> None:
         )
 
 
-def write_github_output(entries: Sequence[ReportEntry], config: ReportConfig) -> None:
+def write_github_output(entries: Sequence[ReportEntry], stats: ScanStats,
+                        config: ReportConfig) -> None:
     """
     Append `violating_file_count`, `violation_count` and `summary` to the
     `GITHUB_OUTPUT` file.
@@ -494,26 +505,29 @@ def write_github_output(entries: Sequence[ReportEntry], config: ReportConfig) ->
 
     Args:
         entries: Report entries found during the scan.
+        stats: What the scan covered.
         config: Reporting configuration.
     """
     if not config.github_output_path:
         return
 
     content = "violating_file_count={0}\nviolation_count={1}\nsummary={2}\n".format(
-        _violating_file_count(entries), _violation_count(entries), _build_summary_text(entries))
+        _violating_file_count(entries), _violation_count(entries),
+        _build_summary_text(entries, stats))
     append_to_file(config.github_output_path, content)
 
 
 def report(entries: Sequence[ReportEntry], stats: ScanStats, config: ReportConfig,
-           stream: TextIO = sys.stdout) -> None:
+           failed: bool, stream: TextIO = sys.stdout) -> None:
     """
     Produce the full report for a scan: console output, annotations, the
     job summary, and step outputs.
 
     Args:
         entries: Report entries found during the scan, in report order.
-        stats: Aggregate scan counters.
+        stats: What the scan covered.
         config: Reporting configuration.
+        failed: Whether the violations fail the job.
         stream: Stream for the console report and annotations (normally
             stdout).
     """
@@ -521,6 +535,7 @@ def report(entries: Sequence[ReportEntry], stats: ScanStats, config: ReportConfi
     emit_annotations(entries, config, stream=stream)
 
     if config.step_summary_path:
-        append_to_file(config.step_summary_path, format_step_summary(entries, stats))
+        append_to_file(config.step_summary_path,
+                       format_step_summary(entries, stats, config, failed))
 
-    write_github_output(entries, config)
+    write_github_output(entries, stats, config)

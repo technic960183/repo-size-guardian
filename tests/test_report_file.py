@@ -17,48 +17,61 @@ from repo_size_guardian.report_file import (
     parse_report,
     write_report,
 )
+from repo_size_guardian.reporting import ScanStats
 
 
 def make_entry(path='a.bin', size_bytes=1024, severity='error', rule='r1',
-               message='Too large', transient_version=False):
+               message='Too large', later_change=None):
     """Build a report entry with a single violation."""
     blob = Blob(path=path, blob_sha='a' * 40, commit_sha='c' * 40, status='A',
-                size_bytes=size_bytes, is_transient_version=transient_version)
+                size_bytes=size_bytes, later_change=later_change)
     return ReportEntry(blob=blob, violations=[Violation(rule, message, severity)])
+
+
+def build(entries, failed=True, stats=None, pull_request=None):
+    """Build a report for tests."""
+    return build_report(entries, failed, 'error', stats or ScanStats(), 'p.yml', pull_request)
 
 
 class TestBuildReport(unittest.TestCase):
 
     def test_versions_of_one_path_are_merged(self):
-        report = build_report([
-            make_entry(size_bytes=10, message='10 B', transient_version=True),
+        report = build([
+            make_entry(size_bytes=10, message='10 B', later_change='changed'),
             make_entry(size_bytes=30, message='30 B', severity='warn'),
             make_entry(size_bytes=20, message='other', rule='r2'),
-        ], True, 'p.yml')
+        ])
         self.assertEqual(report.file_count, 1)
         merged = report.files[0]
         self.assertEqual(merged.severity, 'error')
         self.assertEqual(merged.size_bytes, 30)
         self.assertEqual(merged.reasons, ['30 B', 'other'])
-        self.assertFalse(merged.removed_later)
+        self.assertIsNone(merged.later_change)
 
-    def test_removed_later_needs_every_version_gone(self):
-        report = build_report([make_entry(transient_version=True)] * 2, True, 'p.yml')
-        self.assertTrue(report.files[0].removed_later)
+    def test_later_change_needs_every_version_gone(self):
+        for later_change in ('deleted', 'changed'):
+            report = build([make_entry(later_change=later_change)] * 2)
+            self.assertEqual(report.files[0].later_change, later_change)
+
+    def test_missing_rules(self):
+        report = build([], False, ScanStats(missing_rules='empty_policy'))
+        self.assertEqual(report.missing_rules, 'empty_policy')
 
     def test_errors_first_then_largest(self):
-        report = build_report([
+        report = build([
             make_entry('small', 1), make_entry('warn', 99, 'warn'),
             make_entry('unknown', None), make_entry('large', 50),
-        ], True, 'p.yml')
+        ])
         self.assertEqual([item.path for item in report.files],
                          ['large', 'small', 'unknown', 'warn'])
 
     def test_file_list_is_limited_but_counted(self):
         entries = [make_entry(f'{index}.bin') for index in range(MAX_FILES + 5)]
-        report = build_report(entries, True, 'p.yml')
+        entries.append(make_entry('warn.bin', severity='warn'))
+        report = build(entries)
         self.assertEqual(len(report.files), MAX_FILES)
-        self.assertEqual(report.file_count, MAX_FILES + 5)
+        self.assertEqual(report.file_count, MAX_FILES + 6)
+        self.assertEqual(report.error_file_count, MAX_FILES + 5)
 
 
 class TestWriteReport(unittest.TestCase):
@@ -68,7 +81,8 @@ class TestWriteReport(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = os.path.join(directory.name, 'report.json')
         self.output_path = os.path.join(directory.name, 'output.txt')
-        self.report = build_report([make_entry('截圖|`x`.png')], False, 'p.yml', 7)
+        self.report = build([make_entry('截圖|`x`.png', later_change='deleted')], False,
+                            pull_request=7)
 
     def test_round_trip(self):
         with mock.patch.dict(os.environ, {REPORT_FILE_ENV: self.path}):
@@ -96,10 +110,11 @@ class TestWriteReport(unittest.TestCase):
 class TestParseReport(unittest.TestCase):
 
     def _data(self, **changes):
-        data = {'version': 1, 'failed': True, 'file_count': 1, 'policy_path': 'p.yml',
-                'pull_request': None, 'files': [
+        data = {'version': 1, 'failed': True, 'fail_on': 'error', 'scan_mode': 'history',
+                'file_count': 1, 'error_file_count': 1, 'policy_path': 'p.yml',
+                'missing_rules': None, 'pull_request': None, 'files': [
                     {'path': 'a', 'severity': 'error', 'size_bytes': None,
-                     'reasons': ['x'], 'removed_later': False}]}
+                     'reasons': ['x'], 'later_change': None}]}
         data.update(changes)
         return data
 
@@ -115,9 +130,14 @@ class TestParseReport(unittest.TestCase):
             'other version': self._data(version=2),
             'count is a bool': self._data(file_count=True),
             'count is text': self._data(file_count='1'),
+            'error count is text': self._data(error_file_count='1'),
+            'unknown fail_on': self._data(fail_on='warn'),
+            'unknown scan mode': self._data(scan_mode='commits'),
+            'unknown missing rules': self._data(missing_rules='<b>'),
             'files is an object': self._data(files={}),
             'file is text': self._data(files=['a']),
             'unknown severity': self._file(severity='fatal'),
+            'unknown later change': self._file(later_change='moved'),
             'path is missing': self._file(path=None),
             'reason is a number': self._file(reasons=[1]),
             'size is text': self._file(size_bytes='1'),
@@ -126,6 +146,11 @@ class TestParseReport(unittest.TestCase):
         for name, data in cases.items():
             with self.subTest(name), self.assertRaises(ReportFormatError):
                 parse_report(json.dumps(data))
+
+    def test_error_count_stays_within_the_file_count(self):
+        for given, expected in ((99, 1), (-5, 1), (0, 1)):
+            report = parse_report(json.dumps(self._data(error_file_count=given)))
+            self.assertEqual(report.error_file_count, expected)
 
     def test_invalid_json_is_rejected(self):
         for text in ('', '{', '[' * 100000):

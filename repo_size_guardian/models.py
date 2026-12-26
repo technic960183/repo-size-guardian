@@ -40,6 +40,11 @@ class Blob:
             now lives at the same path. `is_transient` implies
             `is_transient_version`. Same `None`/diff-mode rules as
             `is_transient`.
+        later_change: What a later commit did to this file version, judged
+            by the head commit alone: `'deleted'` if its path is gone there,
+            `'changed'` if the path has other content, `None` if it is still
+            there. Only affects the report's wording. Always `None` in
+            `scan_mode: diff`.
     """
     path: str
     blob_sha: str
@@ -51,6 +56,7 @@ class Blob:
     type_confidence: Optional[str] = None
     is_transient: Optional[bool] = None
     is_transient_version: Optional[bool] = None
+    later_change: Optional[str] = None  # 'deleted' | 'changed'
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Blob':
@@ -73,7 +79,8 @@ class Blob:
             mime_type=data.get('mime_type'),
             type_confidence=data.get('type_confidence'),
             is_transient=data.get('is_transient'),
-            is_transient_version=data.get('is_transient_version')
+            is_transient_version=data.get('is_transient_version'),
+            later_change=data.get('later_change')
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -93,7 +100,8 @@ class Blob:
             'mime_type': self.mime_type,
             'type_confidence': self.type_confidence,
             'is_transient': self.is_transient,
-            'is_transient_version': self.is_transient_version
+            'is_transient_version': self.is_transient_version,
+            'later_change': self.later_change
         }
 
     @property
@@ -122,21 +130,10 @@ class Violation:
             a quick-start input name such as `max_text_size_kb`).
         message: The human-readable reason, ready to show as-is.
         severity: `'warn'` or `'error'`.
-        is_input_rule: True when `rule_name` names a quick-start input
-            rather than a policy rule; only affects remediation wording.
-        has_size_condition: True when the matched rule had a `size`
-            condition, so a report can group it with the size-specific "how
-            to fix" hint.
-        is_binary: The file version's `Blob.is_binary` at match time, kept
-            here so a size-related hint can be phrased for binary vs. text
-            without needing the `Blob` back.
     """
     rule_name: str
     message: str
     severity: str  # 'warn' | 'error'
-    is_input_rule: bool = False
-    has_size_condition: bool = False
-    is_binary: Optional[bool] = None
 
 
 @dataclass

@@ -17,10 +17,13 @@ import sys
 from dataclasses import dataclass
 from typing import Iterable, List, Sequence, Set, TextIO, Tuple
 
-from .formatting import format_number, format_size, short_sha
+from .formatting import short_sha
 from .models import Blob, ReportEntry, Violation
 from .reporting import emit_warning
 from .rule_engine import Rule, extension_of, rule_matches
+
+#: How a rule's size condition reads in a hit message.
+_SIZE_OPERATOR_WORDS = {'>': 'over', '>=': 'at least', '<': 'under', '<=': 'at most'}
 
 
 @dataclass
@@ -126,8 +129,8 @@ def _warn_unknown_size_once(blob: Blob, warned: Set[Tuple[str, str]], stream: Te
         return
     warned.add(key)
     emit_warning(
-        "repo-size-guardian: could not read the size of {0} (commit {1}), "
-        "so size conditions can't match it. The checkout may be "
+        "repo-size-guardian: Couldn't read the size of {0} (commit {1}), so "
+        "it wasn't checked against any size limit. The checkout may be "
         "incomplete.".format(blob.path, short_sha(blob.commit_sha)),
         stream=stream,
     )
@@ -138,43 +141,29 @@ def _build_violation(rule: Rule, blob: Blob) -> Violation:
     if rule.is_input_rule:
         message = _input_rule_message(rule, blob)
     else:
-        message = _policy_rule_message(rule, blob)
-    return Violation(
-        rule_name=rule.name,
-        message=message,
-        severity=rule.action,
-        is_input_rule=rule.is_input_rule,
-        has_size_condition=rule.match_size is not None,
-        is_binary=blob.is_binary,
-    )
+        message = _policy_rule_message(rule)
+    return Violation(rule_name=rule.name, message=message, severity=rule.action)
 
 
 def _input_rule_message(rule: Rule, blob: Blob) -> str:
     """
-    Build the hit message for one of the three quick-start-input rules,
-    in today's established style rather than the generic "Matched rule"
-    wording used for a policy rule.
+    Build the hit message for one of the three quick-start-input rules.
+
+    Leaves out the file's size, which every report shows next to the reason.
     """
     if rule.name == 'disallow_extensions':
-        return "File extension '.{0}' is disallowed".format(extension_of(blob.path))
+        return ".{0} files aren't allowed".format(extension_of(blob.path))
 
     # match_size is always set for max_text_size_kb/max_binary_size_kb --
-    # see main.py's _quick_start_rules -- and rule_matches only reaches
-    # here once it has held, so blob.size_bytes is not None.
+    # see main.py's _quick_start_rules.
     kind = 'Text' if rule.name == 'max_text_size_kb' else 'Binary'
-    size_kb = blob.size_bytes / 1024.0
-    threshold_kb = rule.match_size.threshold_bytes / 1024.0
-    return "{0} file size {1:.1f} KB exceeds {2} KB limit".format(
-        kind, size_kb, format_number(threshold_kb))
+    return "{0} file over the {1} limit".format(kind, rule.match_size.render_threshold())
 
 
-def _policy_rule_message(rule: Rule, blob: Blob) -> str:
+def _policy_rule_message(rule: Rule) -> str:
     """Build the hit message for a user-defined policy rule."""
-    message = rule.description if rule.description else "Matched rule '{0}'".format(rule.name)
+    message = rule.description or "Matches the rule '{0}'".format(rule.name)
     if rule.match_size is not None:
-        # rule_matches only reaches a match with match_size set once it has
-        # held, so blob.size_bytes is not None here.
-        message += " ({0} {1} {2})".format(
-            format_size(blob.size_bytes), rule.match_size.operator,
-            rule.match_size.render_threshold())
+        message += " ({0} {1})".format(
+            _SIZE_OPERATOR_WORDS[rule.match_size.operator], rule.match_size.render_threshold())
     return message

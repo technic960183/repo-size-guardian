@@ -413,9 +413,9 @@ class TestParseSizeConditionInvalid(unittest.TestCase):
 
     def _assert_raises_with_example(self, value):
         with self.assertRaises(PolicyError) as ctx:
-            parse_size_condition(value, "'rules[2]'.match.size")
+            parse_size_condition(value, "rules[2].match.size")
         message = str(ctx.exception)
-        self.assertIn("'rules[2]'.match.size", message)
+        self.assertIn("`rules[2].match.size`", message)
         self.assertIn('">500KB"', message)
         self.assertIn('"<=6MB"', message)
         self.assertIn(repr(value), message)
@@ -808,22 +808,22 @@ class TestPolicyFromDictErrors(unittest.TestCase):
 
     def test_empty_list_condition(self):
         self.assertPolicyErrorMentions(
-            {'rules': [{'match': {'globs': []}}]}, "'rules[0]'.match.globs", 'at least one entry')
+            {'rules': [{'match': {'globs': []}}]}, "`rules[0].match.globs`", 'at least one entry')
 
     def test_empty_list_beside_another_condition(self):
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'extensions': [], 'binary': True}}]},
-            "'rules[0]'.match.extensions", 'at least one entry')
+            "`rules[0].match.extensions`", 'at least one entry')
 
     def test_match_with_only_null_conditions(self):
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'binary': None, 'size': None}}]},
-            "'rules[0]'.match", 'at least one condition')
+            "`rules[0].match`", 'at least one condition')
 
     def test_match_with_only_null_transient_conditions(self):
         message = self.assertPolicyErrorMentions(
             {'rules': [{'match': {'transient': None, 'transient_version': None}}]},
-            "'rules[0]'.match", 'at least one condition')
+            "`rules[0].match`", 'at least one condition')
         self.assertIn('transient', message)
         self.assertIn('transient_version', message)
 
@@ -831,7 +831,7 @@ class TestPolicyFromDictErrors(unittest.TestCase):
         # An unquoted "#pattern" list item is a YAML comment, leaving null.
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'globs': ['*.log', None]}}]},
-            "'rules[0]'.match.globs", "starts with '#' must be in quotes")
+            "`rules[0].match.globs`", "starts with '#' must be in quotes")
 
     def test_unknown_key_in_rule(self):
         self.assertPolicyErrorMentions(
@@ -905,7 +905,7 @@ class TestPolicyFromDictErrors(unittest.TestCase):
     def test_rule_size_number_instead_of_string(self):
         message = self.assertPolicyErrorMentions(
             {'rules': [{'match': {'size': 500}}]},
-            "'rules[0]'.match.size", '">500KB"', '"<=6MB"')
+            "`rules[0].match.size`", '">500KB"', '"<=6MB"')
         self.assertIn('500', message)
 
     def test_rule_size_missing_unit(self):

@@ -30,9 +30,9 @@ stops the run with [exit code 2](output.md#exit-codes).
 A [policy file](policy.md) and `disallow_extensions`/`max_text_size_kb`/
 `max_binary_size_kb` can't be combined. If a policy file exists at
 `policy_path` and any of the three is also set, the run stops with a
-configuration error before any git work. The message names the input(s) to
-remove and prints the equivalent `rules:` block to paste into the policy
-file instead.
+configuration error. Remove one or the other. The
+[policy guide](../policy-guide.md#1-move-from-the-inputs) shows the inputs
+written as rules.
 
 ## Outputs
 
@@ -40,7 +40,7 @@ file instead.
 |---|---|
 | `violating_file_count` | Number of distinct files with at least one violation. |
 | `violation_count` | Total number of violations, of any severity. |
-| `summary` | One line, e.g. `2 violation(s) in 2 file(s) (1 error, 1 warn)` or `No violations found`. |
+| `summary` | One line, e.g. `2 violations in 2 files (1 error, 1 warning)`, `No violations found`, or `Nothing was checked` if there are no rules. |
 
 ## Triggers
 

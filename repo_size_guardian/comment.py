@@ -30,8 +30,9 @@ import urllib.request
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from .formatting import format_size, short_sha
+from .formatting import append_sentence, format_count, format_size, short_sha
 from .report_file import ReportedFile, ReportFormatError, ScanReport, parse_report
+from .reporting import LATER_CHANGE_NOTES, MISSING_RULES_REASONS, how_to_fix, warnings_note
 
 #: Name of the artifact, as uploaded by action.yml.
 ARTIFACT_NAME = 'repo-size-guardian-report'
@@ -226,21 +227,40 @@ def _code(text: str) -> str:
 
 
 def _cell(text: str) -> str:
-    """Keep text inside a single table cell."""
+    """Keep text inside a single table cell, and a size such as "1 MB" on one line."""
     text = text.encode('utf-8', 'replace').decode('utf-8')
-    return re.sub(r'\s', ' ', text).replace('|', '\\|')
-
-
-def _files(count: int) -> str:
-    return '1 file' if count == 1 else f'{count} files'
+    text = re.sub(r'\s', ' ', text).replace('|', '\\|')
+    return re.sub(r'(\d) (?=[KMG]?B\b)', '\\1\u00a0', text)
 
 
 def _file_row(item: ReportedFile) -> str:
     reason = '; '.join(item.reasons)
-    if item.removed_later:
-        reason += '. Removed or replaced later in this pull request, but it stays in the history.'
+    if item.later_change:
+        reason = append_sentence(reason, LATER_CHANGE_NOTES[item.later_change])
     return (f'| {_SEVERITY_ICONS[item.severity]} | {_code(item.path)} '
-            f'| {format_size(item.size_bytes)} | {_cell(reason)} |')
+            f'| {_cell(format_size(item.size_bytes))} | {_cell(reason)} |')
+
+
+def _title(report: Optional[ScanReport], changed_workflow: Optional[str]) -> str:
+    """Build the comment's title: an icon, and what was found."""
+    if report is None:
+        return '⚠️ Repo Size Guardian: no results'
+    if not report.file_count:
+        if changed_workflow:
+            return '⚠️ Repo Size Guardian: results not verified'
+        if report.missing_rules:
+            return '⚠️ Repo Size Guardian: nothing was checked'
+        return '✅ Repo Size Guardian: no problems found'
+
+    errors = report.error_file_count
+    warnings = report.file_count - errors
+    counts = []
+    if errors:
+        counts.append(f"{format_count(errors, 'file')} not allowed")
+    if warnings:
+        counts.append(f"{format_count(warnings, 'file')} with warnings")
+    icon = '❌' if report.failed else '⚠️'
+    return f"{icon} Repo Size Guardian: {', '.join(counts)}"
 
 
 def format_comment(report: Optional[ScanReport], run: Dict[str, Any],
@@ -259,36 +279,32 @@ def format_comment(report: Optional[ScanReport], run: Dict[str, Any],
     Returns:
         The comment's Markdown.
     """
-    if report is None:
-        title = '⚠️ Repo Size Guardian: no results'
-    elif not report.file_count:
-        title = '✅ Repo Size Guardian: no violations'
-    elif report.failed:
-        title = f'❌ Repo Size Guardian: {_files(report.file_count)} against the policy'
-    else:
-        title = f'⚠️ Repo Size Guardian: {_files(report.file_count)} to check'
-    parts = [f'{MARKER}\n### {title}']
+    parts = [f'{MARKER}\n### {_title(report, changed_workflow)}']
 
     if changed_workflow:
         parts.append(f'> ⚠️ This pull request changes the workflow that runs this check, '
                      f"{_code(changed_workflow)}, so the results can't be verified.")
     if changed_policy:
         parts.append(f'> ⚠️ This pull request changes the policy, {_code(changed_policy)}. '
-                     'The results follow the changed version.')
+                     'The results use the policy from this pull request.')
 
     if report is None:
-        parts.append('The check finished without a report to show here. The details say why.')
+        parts.append('There are no results to show here. See the details for the reason.')
+    elif report.missing_rules:
+        parts.append(MISSING_RULES_REASONS[report.missing_rules].format(
+            _code(os.path.normpath(report.policy_path))))
     elif report.file_count:
-        if not report.failed:
-            parts.append("These are warnings. They don't fail the check.")
+        if report.file_count > report.error_file_count:
+            parts.append(warnings_note(report.fail_on))
         parts.append('\n'.join(['| | File | Size | Reason |', '|---|---|---|---|']
                                + [_file_row(item) for item in report.files]))
         hidden = report.file_count - len(report.files)
         if hidden:
-            parts.append(f'{_files(hidden)} more in the details.')
+            parts.append(f"{format_count(hidden, 'more file')} in the details.")
+        if report.failed:
+            parts.append(f'**How to fix**\n\n{how_to_fix(report.scan_mode)}')
 
-    link_text = 'Details and how to fix' if report and report.file_count else 'Details'
-    parts.append(f"[{link_text}]({run['html_url']}) · Scanned {short_sha(run['head_sha'])}")
+    parts.append(f"[Details]({run['html_url']}) · Commit {short_sha(run['head_sha'])}")
     return '\n\n'.join(parts) + '\n'
 
 
@@ -333,7 +349,8 @@ def run_action(event: Dict[str, Any], api: GitHubApi) -> None:
     """
     run = event.get('workflow_run')
     if not run:
-        raise CommentError("this action only supports the 'workflow_run' event")
+        raise CommentError('The comment action only supports the `workflow_run` event. '
+                           'Use `on: workflow_run`.')
     if run['event'] != 'pull_request' or run['conclusion'] not in ('success', 'failure'):
         print(f"Nothing to do for a {run['event']!r} run that ended as {run['conclusion']!r}.")
         return

@@ -22,32 +22,29 @@ from repo_size_guardian.reporting import (
     emit_warning,
     format_console_report,
     format_step_summary,
-    remediation_hint,
+    how_to_fix,
     report,
     write_github_output,
 )
 
 
 def make_violation(rule_name='threshold', message='File exceeds size threshold',
-                   severity='error', is_input_rule=False, has_size_condition=False,
-                   is_binary=None):
+                   severity='error'):
     """Build a single hit for tests."""
-    return Violation(
-        rule_name=rule_name,
-        message=message,
-        severity=severity,
-        is_input_rule=is_input_rule,
-        has_size_condition=has_size_condition,
-        is_binary=is_binary,
-    )
+    return Violation(rule_name=rule_name, message=message, severity=severity)
 
 
 def make_entry(path='big.bin', blob_sha='a' * 40, commit_sha='c' * 40,
-               status='A', size_bytes=1024, violations=None, is_transient_version=None):
+               status='A', size_bytes=1024, violations=None, later_change=None):
     """Build a Blob + ReportEntry pair for tests."""
     blob = Blob(path=path, blob_sha=blob_sha, commit_sha=commit_sha,
-                status=status, size_bytes=size_bytes, is_transient_version=is_transient_version)
+                status=status, size_bytes=size_bytes, later_change=later_change)
     return ReportEntry(blob=blob, violations=violations or [make_violation()])
+
+
+def summarize(entries, stats=None, failed=True, **config):
+    """Render a job summary for tests."""
+    return format_step_summary(entries, stats or ScanStats(), ReportConfig(**config), failed)
 
 
 class TestReportEntryShape(unittest.TestCase):
@@ -73,36 +70,35 @@ class TestFormatConsoleReport(unittest.TestCase):
     """Tests for format_console_report."""
 
     def test_no_entries_prints_clean_summary(self):
-        stats = ScanStats(commits_scanned=5, blobs_scanned=10, unique_blobs=8)
-        text = format_console_report([], stats)
-        self.assertNotEqual(text.strip(), '')
-        self.assertIn('No violations found', text)
-        self.assertIn('5', text)
-        self.assertIn('10', text)
-        self.assertIn('8', text)
-
-    def test_header_and_stats_present(self):
-        stats = ScanStats(commits_scanned=3, blobs_scanned=7, unique_blobs=6)
-        text = format_console_report([], stats)
+        text = format_console_report([], ScanStats(commits_scanned=5, file_changes=10))
         self.assertIn('Repo Size Guardian', text)
-        self.assertIn('Commits scanned: 3', text)
-        self.assertIn('Blobs scanned: 7', text)
-        self.assertIn('Unique blobs: 6', text)
+        self.assertIn('Commits scanned: 5  |  File changes: 10\n', text)
+        self.assertIn('No violations found', text)
+
+    def test_diff_mode_does_not_claim_to_scan_each_commit(self):
+        stats = ScanStats(commits_scanned=4, file_changes=9, scan_mode='diff')
+        self.assertIn('Commits: 4  |  File changes in the final diff: 9\n',
+                      format_console_report([], stats))
+
+    def test_missing_rules_are_not_reported_as_clean(self):
+        text = format_console_report([], ScanStats(missing_rules='no_policy'))
+        self.assertIn('Nothing was checked', text)
+        self.assertNotIn('No violations found', text)
 
     def test_entry_line_contains_all_fields(self):
         entry = make_entry(
             path='assets/video.mp4', commit_sha='c1' * 20, size_bytes=int(4.2 * 1024 * 1024),
             violations=[make_violation(
                 severity='error', rule_name='max_binary_size_kb',
-                message='Binary file size 4300.0 KB exceeds 200 KB limit')])
-        stats = ScanStats(commits_scanned=1, blobs_scanned=1, unique_blobs=1)
+                message='Binary file over the 200 KB limit')])
+        stats = ScanStats(commits_scanned=1, file_changes=1)
         text = format_console_report([entry], stats)
 
         self.assertIn('ERROR', text)
         self.assertIn('c1c1c1c', text)  # short sha (first 7 chars)
         self.assertIn('assets/video.mp4', text)
         self.assertIn('4.2 MB', text)
-        self.assertIn('Binary file size 4300.0 KB exceeds 200 KB limit', text)
+        self.assertIn('Binary file over the 200 KB limit', text)
         self.assertIn('[rule: max_binary_size_kb]', text)
 
     def test_multiple_hits_joined_with_semicolon_and_rules_plural(self):
@@ -126,7 +122,7 @@ class TestFormatConsoleReport(unittest.TestCase):
                 make_violation(severity='error'), make_violation(severity='warn')]),
         ]
         text = format_console_report(entries, ScanStats())
-        self.assertIn('3 violation(s) in 2 file(s) (2 error, 1 warn)', text)
+        self.assertIn('3 violations in 2 files (2 errors, 1 warning)', text)
 
     def test_missing_commit_sha_renders_placeholder_not_crash(self):
         entry = make_entry(commit_sha='')
@@ -141,7 +137,7 @@ class TestFormatConsoleReport(unittest.TestCase):
     def test_no_ansi_or_box_drawing_characters(self):
         entry = make_entry()
         text = format_console_report([entry], ScanStats(
-            commits_scanned=1, blobs_scanned=1, unique_blobs=1))
+            commits_scanned=1, file_changes=1))
         self.assertNotIn('\x1b', text)
         for ch in '┌┐└┘│─├┤┬┴┼║╔╗╚╝':
             self.assertNotIn(ch, text)
@@ -161,198 +157,137 @@ class TestFormatConsoleReport(unittest.TestCase):
 class TestFormatStepSummary(unittest.TestCase):
     """Tests for format_step_summary."""
 
-    def test_no_entries_still_produces_summary(self):
-        stats = ScanStats(commits_scanned=2, blobs_scanned=4, unique_blobs=3)
-        text = format_step_summary([], stats)
-        self.assertNotEqual(text.strip(), '')
-        self.assertIn('No violations found', text)
-        self.assertIn('## Repo Size Guardian', text)
+    def test_no_entries(self):
+        self.assertEqual(
+            summarize([], ScanStats(commits_scanned=2, file_changes=1), failed=False),
+            '## Repo Size Guardian\n\n'
+            '**Status:** No violations found  \n'
+            'Scanned 2 commits with 1 file change.\n\n')
 
-    def test_table_header_present(self):
-        entry = make_entry()
-        text = format_step_summary([entry], ScanStats())
-        self.assertIn('| Severity | File | Size | Reason | Rules |', text)
-        self.assertIn('| --- | --- | --- | --- | --- |', text)
+    def test_missing_rules_are_explained(self):
+        cases = {
+            'empty_policy': 'The policy file `p.yml` has no rules.',
+            'no_policy': 'There is no policy file at `p.yml`, and no limits are set in the workflow.',
+        }
+        for missing_rules, reason in cases.items():
+            with self.subTest(missing_rules):
+                text = summarize([], ScanStats(missing_rules=missing_rules), failed=False,
+                                 policy_path='p.yml')
+                self.assertIn('**Status:** Nothing was checked', text)
+                self.assertIn(reason, text)
 
     def test_table_row_contains_entry_data(self):
         entry = make_entry(
             path='notes/plan.md', size_bytes=int(612 * 1024),
             violations=[make_violation(
                 severity='warn', rule_name='max_text_size_kb',
-                message='Text file size 612.0 KB exceeds 500 KB limit')])
-        text = format_step_summary([entry], ScanStats())
-        self.assertIn('| WARN | `notes/plan.md` | 612.0 KB | '
-                      'Text file size 612.0 KB exceeds 500 KB limit | `max_text_size_kb` |', text)
+                message='Text file over the 500 KB limit')])
+        text = summarize([entry])
+        self.assertIn('| Severity | File | Size | Commit | Reason | Rules |\n'
+                      '| --- | --- | --- | --- | --- | --- |\n'
+                      '| WARN | `notes/plan.md` | 612.0 KB | `ccccccc` | '
+                      'Text file over the 500 KB limit | `max_text_size_kb` |\n', text)
+
+    def test_diff_mode_has_no_commit_column(self):
+        text = summarize([make_entry()], ScanStats(
+            commits_scanned=4, file_changes=9, scan_mode='diff'))
+        self.assertIn('Scanned the final diff of 4 commits: 9 file changes.', text)
+        self.assertIn('| Severity | File | Size | Reason | Rules |', text)
+        self.assertNotIn('ccccccc', text)
 
     def test_table_row_lists_every_rule_and_message(self):
         entry = make_entry(violations=[
             make_violation(rule_name='r1', message='first'),
             make_violation(rule_name='r2', message='second'),
         ])
-        text = format_step_summary([entry], ScanStats())
+        text = summarize([entry])
         self.assertIn('first; second', text)
         self.assertIn('`r1, r2`', text)
 
-    def test_how_to_fix_section_present_and_deduped(self):
-        entries = [
-            make_entry(violations=[make_violation(has_size_condition=True, is_binary=True)]),
-            make_entry(path='other.bin',
-                       violations=[make_violation(has_size_condition=True, is_binary=True)]),
-            make_entry(path='third.bin',
-                       violations=[make_violation(rule_name='disallow_extensions',
-                                                  is_input_rule=True)]),
-        ]
-        text = format_step_summary(entries, ScanStats())
-        self.assertIn('### How to fix', text)
-        # Two same-shape size hits collapse into one hint; the third is
-        # distinct (a different rule name), so two bullets total.
-        bullet_count = text.count('\n- ')
-        self.assertEqual(bullet_count, 2)
+    def test_how_to_fix_is_shown_only_when_the_check_fails(self):
+        entry = make_entry(violations=[make_violation(severity='warn')])
+        self.assertIn('### How to fix', summarize([entry], fail_on='any'))
+        self.assertNotIn('### How to fix', summarize([entry], failed=False))
+
+    def test_warnings_note(self):
+        warning = make_entry(violations=[make_violation(severity='warn')])
+        self.assertIn("Warnings don't fail the check.", summarize([warning, make_entry()]))
+        self.assertIn('Warnings fail this check too.', summarize([warning], fail_on='any'))
+        self.assertNotIn('Warnings', summarize([make_entry()]))
 
     def test_status_line_reports_counts(self):
         entries = [
             make_entry(path='a', violations=[make_violation(severity='error')]),
             make_entry(path='b', violations=[make_violation(severity='warn')]),
         ]
-        text = format_step_summary(entries, ScanStats())
-        self.assertIn('2 violation(s) in 2 file(s)', text)
-        self.assertIn('1 error', text)
-        self.assertIn('1 warn', text)
+        self.assertIn('2 violations in 2 files (1 error, 1 warning)', summarize(entries))
+        self.assertIn('1 violation in 1 file (1 error)', summarize(entries[:1]))
 
     def test_truncates_at_100_rows_with_overflow_line(self):
         entries = [make_entry(path='file{0}.bin'.format(i)) for i in range(105)]
-        text = format_step_summary(entries, ScanStats())
+        text = summarize(entries)
         row_lines = [ln for ln in text.splitlines() if ln.startswith('| ERROR')]
         self.assertEqual(len(row_lines), 100)
-        self.assertIn('5 more row(s) not shown', text)
-        self.assertIn('truncated at 100 rows', text)
+        self.assertIn('This table shows the first 100 of 105 results. '
+                      'The job log lists all of them.', text)
 
     def test_exactly_100_rows_no_overflow_line(self):
         entries = [make_entry(path='file{0}.bin'.format(i)) for i in range(100)]
-        text = format_step_summary(entries, ScanStats())
-        self.assertNotIn('more row(s) not shown', text)
+        text = summarize(entries)
+        self.assertNotIn('This table shows', text)
 
     def test_pipe_and_backtick_in_path_are_escaped(self):
         entry = make_entry(path='weird|path`with`chars.bin',
                            violations=[make_violation(message='has | pipe and ` backtick')])
-        text = format_step_summary([entry], ScanStats())
+        text = summarize([entry])
         self.assertIn('weird\\|path\\`with\\`chars.bin', text)
         self.assertIn('has \\| pipe and \\` backtick', text)
 
     def test_newline_in_message_does_not_break_table_row(self):
         entry = make_entry(violations=[make_violation(message='line one\nline two\r\nline three')])
-        text = format_step_summary([entry], ScanStats())
+        text = summarize([entry])
         table_rows = [ln for ln in text.splitlines() if ln.startswith('| ERROR')]
         self.assertEqual(len(table_rows), 1)
         self.assertIn('line one line two line three', table_rows[0])
 
 
-class TestTransientVersionNote(unittest.TestCase):
-    """
-    A `transient_version` entry's reason gets the "removed or replaced
-    later" note, shared by the console report, the job summary's Reason
-    column, and the annotation message alike (see `_entry_reason`).
-    """
+class TestLaterChangeNote(unittest.TestCase):
+    """The note about a file version that a later commit deleted or changed."""
 
-    def test_console_report_includes_note(self):
-        entry = make_entry(path='scratch.bin', is_transient_version=True)
-        text = format_console_report([entry], ScanStats())
-        self.assertIn(
-            'This version of scratch.bin was removed or replaced later in '
-            'this pull request, but it stays in the history.', text)
+    def test_every_report_includes_the_note(self):
+        notes = {
+            'deleted': 'Deleted later, but an earlier commit still contains it.',
+            'changed': 'Changed later, but an earlier commit still contains this version.',
+        }
+        for later_change, note in notes.items():
+            with self.subTest(later_change):
+                entry = make_entry(later_change=later_change)
+                stream = io.StringIO()
+                emit_annotations([entry], ReportConfig(), stream=stream)
+                for text in (format_console_report([entry], ScanStats()), summarize([entry]),
+                             stream.getvalue()):
+                    self.assertIn('File exceeds size threshold. ' + note, text)
 
-    def test_console_report_omits_note_when_not_transient_version(self):
-        entry = make_entry(is_transient_version=False)
-        text = format_console_report([entry], ScanStats())
-        self.assertNotIn('removed or replaced later', text)
+    def test_no_note_for_a_version_that_stays(self):
+        text = format_console_report([make_entry()], ScanStats())
+        self.assertNotIn('later', text)
 
-    def test_console_report_omits_note_when_undetermined(self):
-        entry = make_entry(is_transient_version=None)
-        text = format_console_report([entry], ScanStats())
-        self.assertNotIn('removed or replaced later', text)
-
-    def test_job_summary_reason_column_includes_note(self):
-        entry = make_entry(path='scratch.bin', is_transient_version=True)
-        text = format_step_summary([entry], ScanStats())
-        self.assertIn(
-            'This version of scratch.bin was removed or replaced later in '
-            'this pull request, but it stays in the history.', text)
-
-    def test_job_summary_omits_note_when_not_transient_version(self):
-        entry = make_entry(is_transient_version=False)
-        text = format_step_summary([entry], ScanStats())
-        self.assertNotIn('removed or replaced later', text)
-
-    def test_annotation_message_includes_note(self):
-        entry = make_entry(path='scratch.bin', is_transient_version=True)
-        stream = io.StringIO()
-        emit_annotations([entry], ReportConfig(), stream=stream)
-        self.assertIn(
-            'This version of scratch.bin was removed or replaced later in '
-            'this pull request, but it stays in the history.', stream.getvalue())
-
-    def test_annotation_message_omits_note_when_not_transient_version(self):
-        entry = make_entry(is_transient_version=False)
-        stream = io.StringIO()
-        emit_annotations([entry], ReportConfig(), stream=stream)
-        self.assertNotIn('removed or replaced later', stream.getvalue())
-
-    def test_note_appended_after_the_joined_hit_messages(self):
-        entry = make_entry(
-            is_transient_version=True,
-            violations=[make_violation(message='Matched rule \'r\'')])
-        text = format_console_report([entry], ScanStats())
-        line = next(ln for ln in text.splitlines() if 'big.bin' in ln)
-        self.assertIn("Matched rule 'r' This version of big.bin was removed", line)
+    def test_reason_that_already_ends_a_sentence(self):
+        entry = make_entry(later_change='deleted', violations=[make_violation(message='No media.')])
+        self.assertIn('No media. Deleted later', format_console_report([entry], ScanStats()))
 
 
-class TestRemediationHint(unittest.TestCase):
-    """Tests for remediation_hint."""
+class TestHowToFix(unittest.TestCase):
 
-    def test_always_mentions_history_rewrite(self):
-        cases = [
-            make_violation(has_size_condition=True, is_binary=True),
-            make_violation(has_size_condition=True, is_binary=False),
-            make_violation(has_size_condition=False, is_input_rule=True),
-            make_violation(has_size_condition=False, is_input_rule=False),
-        ]
-        for violation in cases:
-            hint = remediation_hint(violation)
-            self.assertIn('later commit', hint.lower())
-            self.assertIn('history', hint.lower())
+    def test_history_mode_says_a_new_commit_is_not_enough(self):
+        text = how_to_fix('history')
+        self.assertIn("a new commit isn't enough", text)
+        self.assertIn('Git history', text)
 
-    def test_size_binary_mentions_lfs(self):
-        violation = make_violation(has_size_condition=True, is_binary=True)
-        hint = remediation_hint(violation)
-        self.assertIn('LFS', hint)
-
-    def test_size_text_mentions_raising_the_limit(self):
-        violation = make_violation(has_size_condition=True, is_binary=False)
-        hint = remediation_hint(violation)
-        self.assertIn('raise the size limit', hint)
-
-    def test_size_undetermined_type_uses_text_wording(self):
-        # Evaluator treats is_binary=None as text-like; hint text follows.
-        violation = make_violation(has_size_condition=True, is_binary=None)
-        hint = remediation_hint(violation)
-        self.assertIn('raise the size limit', hint)
-
-    def test_non_size_input_rule_names_the_input(self):
-        violation = make_violation(
-            has_size_condition=False, is_input_rule=True, rule_name='disallow_extensions')
-        hint = remediation_hint(violation)
-        self.assertIn('`disallow_extensions` input', hint)
-
-    def test_non_size_policy_rule_names_the_rule(self):
-        violation = make_violation(
-            has_size_condition=False, is_input_rule=False, rule_name='large-binaries')
-        hint = remediation_hint(violation)
-        self.assertIn('policy rule `large-binaries`', hint)
-
-    def test_hint_is_short(self):
-        violation = make_violation()
-        hint = remediation_hint(violation)
-        self.assertLess(len(hint), 500)
+    def test_diff_mode_does_not_ask_to_rewrite_history(self):
+        text = how_to_fix('diff')
+        self.assertIn('in a new commit', text)
+        self.assertNotIn('history', text)
 
 
 class TestEmitAnnotations(unittest.TestCase):
@@ -368,8 +303,8 @@ class TestEmitAnnotations(unittest.TestCase):
         stream = io.StringIO()
         emit_annotations(entries, ReportConfig(), stream=stream)
         output = stream.getvalue()
-        self.assertIn('::error file=a.bin::err msg\n', output)
-        self.assertIn('::warning file=b.bin::warn msg\n', output)
+        self.assertIn('::error file=a.bin::err msg. File size: 1.0 KB.\n', output)
+        self.assertIn('::warning file=b.bin::warn msg. File size: 1.0 KB.\n', output)
 
     def test_entry_with_several_hits_lists_every_message(self):
         entry = make_entry(violations=[
@@ -377,6 +312,11 @@ class TestEmitAnnotations(unittest.TestCase):
         stream = io.StringIO()
         emit_annotations([entry], ReportConfig(), stream=stream)
         self.assertIn('first; second', stream.getvalue())
+
+    def test_unknown_size_is_left_out(self):
+        stream = io.StringIO()
+        emit_annotations([make_entry(size_bytes=None)], ReportConfig(), stream=stream)
+        self.assertNotIn('File size', stream.getvalue())
 
     def test_annotate_pr_false_emits_nothing(self):
         entry = make_entry()
@@ -417,7 +357,7 @@ class TestEmitAnnotations(unittest.TestCase):
         stream = io.StringIO()
         emit_annotations([entry], ReportConfig(), stream=stream)
         output = stream.getvalue()
-        self.assertIn('::reason: too big, sorry\n', output)
+        self.assertIn('::reason: too big, sorry. File size', output)
 
     def test_max_annotations_default_is_10(self):
         config = ReportConfig()
@@ -437,8 +377,8 @@ class TestEmitAnnotations(unittest.TestCase):
         emit_annotations(entries, ReportConfig(max_annotations=50), stream=stream)
         output = stream.getvalue()
         self.assertEqual(output.count('::error'), 50)
-        self.assertIn('::notice::1 more file(s) suppressed', output)
-        self.assertIn('job summary', output)
+        self.assertIn("::notice::1 more result isn't shown as an annotation. "
+                      'The job log lists all of them.\n', output)
 
     def test_max_annotations_counts_entries_not_hits(self):
         # An entry with several hits is still a single annotation.
@@ -503,7 +443,7 @@ class TestWriteGithubOutput(unittest.TestCase):
     """Tests for write_github_output, including graceful degradation."""
 
     def test_none_path_is_noop(self):
-        write_github_output([make_entry()], ReportConfig(github_output_path=None))
+        write_github_output([make_entry()], ScanStats(), ReportConfig(github_output_path=None))
 
     def test_writes_counts_and_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -512,14 +452,14 @@ class TestWriteGithubOutput(unittest.TestCase):
                 make_entry(path='a.bin', violations=[make_violation(severity='error')]),
                 make_entry(path='b.bin', violations=[make_violation(severity='warn')]),
             ]
-            write_github_output(entries, ReportConfig(github_output_path=path))
+            write_github_output(entries, ScanStats(), ReportConfig(github_output_path=path))
             with open(path) as f:
                 content = f.read()
             self.assertIn('violating_file_count=2\n', content)
             self.assertIn('violation_count=2\n', content)
             summary_lines = [ln for ln in content.splitlines() if ln.startswith('summary=')]
             self.assertEqual(len(summary_lines), 1)
-            self.assertIn('2 violation(s) in 2 file(s)', summary_lines[0])
+            self.assertIn('2 violations in 2 files', summary_lines[0])
 
     def test_counts_distinct_files_not_entries(self):
         # Two entries for the same path (two file versions) count as one
@@ -530,7 +470,7 @@ class TestWriteGithubOutput(unittest.TestCase):
                 make_entry(path='a.txt', blob_sha='sha1', commit_sha='c1' * 20),
                 make_entry(path='a.txt', blob_sha='sha2', commit_sha='c2' * 20),
             ]
-            write_github_output(entries, ReportConfig(github_output_path=path))
+            write_github_output(entries, ScanStats(), ReportConfig(github_output_path=path))
             with open(path) as f:
                 content = f.read()
             self.assertIn('violating_file_count=1\n', content)
@@ -539,7 +479,7 @@ class TestWriteGithubOutput(unittest.TestCase):
     def test_zero_entries_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'gh_output')
-            write_github_output([], ReportConfig(github_output_path=path))
+            write_github_output([], ScanStats(), ReportConfig(github_output_path=path))
             with open(path) as f:
                 content = f.read()
             self.assertIn('violating_file_count=0\n', content)
@@ -551,7 +491,7 @@ class TestWriteGithubOutput(unittest.TestCase):
             path = os.path.join(tmp, 'gh_output')
             with open(path, 'w') as f:
                 f.write('some_other_step_output=hello\n')
-            write_github_output([make_entry()], ReportConfig(github_output_path=path))
+            write_github_output([make_entry()], ScanStats(), ReportConfig(github_output_path=path))
             with open(path) as f:
                 content = f.read()
             self.assertIn('some_other_step_output=hello\n', content)
@@ -565,7 +505,8 @@ class TestWriteGithubOutput(unittest.TestCase):
         original_stderr = sys.stderr
         sys.stderr = stderr_capture
         try:
-            write_github_output([make_entry()], ReportConfig(github_output_path=bad_path))
+            write_github_output([make_entry()], ScanStats(),
+                                ReportConfig(github_output_path=bad_path))
         finally:
             sys.stderr = original_stderr
         self.assertIn('warning', stderr_capture.getvalue().lower())
@@ -627,9 +568,9 @@ class TestReportOrchestrator(unittest.TestCase):
             summary_path = os.path.join(tmp, 'summary.md')
             output_path = os.path.join(tmp, 'output.txt')
             config = ReportConfig(step_summary_path=summary_path, github_output_path=output_path)
-            stats = ScanStats(commits_scanned=3, blobs_scanned=9, unique_blobs=9)
+            stats = ScanStats(commits_scanned=3, file_changes=9)
 
-            report([], stats, config, stream=stream)
+            report([], stats, config, failed=False, stream=stream)
 
             console_text = stream.getvalue()
             self.assertIn('No violations found', console_text)
@@ -652,15 +593,13 @@ class TestReportOrchestrator(unittest.TestCase):
             output_path = os.path.join(tmp, 'output.txt')
             config = ReportConfig(step_summary_path=summary_path, github_output_path=output_path,
                                   max_annotations=50)
-            stats = ScanStats(commits_scanned=1, blobs_scanned=2, unique_blobs=2)
+            stats = ScanStats(commits_scanned=1, file_changes=2)
             entries = [
-                make_entry(path='a.bin', violations=[
-                    make_violation(severity='error', has_size_condition=True, is_binary=True)]),
-                make_entry(path='b.md', violations=[
-                    make_violation(severity='warn', has_size_condition=True, is_binary=False)]),
+                make_entry(path='a.bin', violations=[make_violation(severity='error')]),
+                make_entry(path='b.md', violations=[make_violation(severity='warn')]),
             ]
 
-            report(entries, stats, config, stream=stream)
+            report(entries, stats, config, failed=True, stream=stream)
 
             console_text = stream.getvalue()
             self.assertIn('::error file=a.bin::', console_text)
@@ -668,7 +607,7 @@ class TestReportOrchestrator(unittest.TestCase):
 
             with open(summary_path) as f:
                 summary_text = f.read()
-            self.assertIn('| Severity | File | Size | Reason | Rules |', summary_text)
+            self.assertIn('| Severity | File | Size | Commit | Reason | Rules |', summary_text)
             self.assertIn('### How to fix', summary_text)
 
             with open(output_path) as f:
@@ -683,8 +622,8 @@ class TestReportOrchestrator(unittest.TestCase):
             config = ReportConfig()
             self.assertIsNone(config.step_summary_path)
             self.assertIsNone(config.github_output_path)
-            stats = ScanStats(commits_scanned=1, blobs_scanned=1, unique_blobs=1)
-            report([make_entry()], stats, config, stream=stream)
+            stats = ScanStats(commits_scanned=1, file_changes=1)
+            report([make_entry()], stats, config, failed=True, stream=stream)
             self.assertIn('Repo Size Guardian scan report', stream.getvalue())
         finally:
             if old_summary is not None:
@@ -698,7 +637,7 @@ class TestReportOrchestrator(unittest.TestCase):
             with open(summary_path, 'w') as f:
                 f.write('# Some other step already wrote this\n')
             config = ReportConfig(step_summary_path=summary_path, github_output_path=None)
-            report([make_entry()], ScanStats(), config, stream=io.StringIO())
+            report([make_entry()], ScanStats(), config, failed=True, stream=io.StringIO())
             with open(summary_path) as f:
                 content = f.read()
             self.assertTrue(content.startswith('# Some other step already wrote this\n'))

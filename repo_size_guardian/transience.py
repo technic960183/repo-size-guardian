@@ -20,9 +20,10 @@ from .models import Blob
 def augment_blob_objects_with_transience(blobs: List[Blob], scan_mode: str,
                                          merge_base: str, head_sha: str) -> List[Blob]:
     """
-    Augment Blob objects with `is_transient` / `is_transient_version`.
+    Augment Blob objects with `is_transient`, `is_transient_version` and
+    `later_change`.
 
-    In `scan_mode: 'diff'`, both fields are set to `False` on every blob
+    In `scan_mode: 'diff'`, both conditions are set to `False` on every blob
     without listing any tree at all: diff mode only ever sees the
     merge-base..head diff, so a file version transient within that range
     has already been collapsed out of existence by the time it would reach
@@ -37,9 +38,12 @@ def augment_blob_objects_with_transience(blobs: List[Blob], scan_mode: str,
       neither tree -- true whenever `is_transient` is, and also true for a
       path that survives at one end but with *different* content (the file
       was changed again later in the range).
+    - `later_change`: compares with the head tree only, so a file that was
+      already on the base branch and is changed and then deleted here counts
+      as deleted, although it isn't transient.
 
     A deleted file version, or one with no content to look up, is left at
-    `None` for both fields (it never reaches evaluation at all -- see
+    `None` for every field (it never reaches evaluation at all -- see
     `evaluator.py`'s skip), matching how `size_resolver`/`type_detector`
     leave their own fields `None` for the same blobs.
 
@@ -75,5 +79,9 @@ def augment_blob_objects_with_transience(blobs: List[Blob], scan_mode: str,
         )
         blob.is_transient = not path_survives
         blob.is_transient_version = not version_survives
+        if blob.path not in head_tree:
+            blob.later_change = 'deleted'
+        elif head_tree[blob.path] != blob.blob_sha:
+            blob.later_change = 'changed'
 
     return blobs

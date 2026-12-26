@@ -12,13 +12,14 @@ outputs).
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 import traceback
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -68,37 +69,117 @@ _EXTENSION_LIST_SPLIT_RE = re.compile(r'[\s,]+')
 
 
 class ConfigError(Exception):
-    """Raised for a usage/configuration problem that should exit with code 2."""
-
-
-def _parse_bool(value: str, arg_name: str) -> bool:
     """
-    Parse a boolean-ish CLI/action string value.
+    Raised for a usage/configuration problem that should exit with code 2.
+
+    Attributes:
+        blame_setup: Whether to add that a maintainer has to fix the setup.
+            False when the message already tells the pull request's author
+            what to do.
+    """
+
+    def __init__(self, message: str, blame_setup: bool = True):
+        super().__init__(message)
+        self.blame_setup = blame_setup
+
+
+# ---------------------------------------------------------------------------
+# Input values. These are argparse `type` functions that raise ConfigError
+# instead of ValueError, so that a bad value gets the same annotation and job
+# summary as any other configuration error rather than a `usage:` block that
+# is only in the log. Messages name the action input, not the CLI option.
+# ---------------------------------------------------------------------------
+
+def _choice(name: str, *choices: str) -> Callable[[str], str]:
+    """Build the parser for an input that accepts one of `choices`."""
+    def parse(value: str) -> str:
+        if value not in choices:
+            accepted = ' or '.join(f'`{choice}`' for choice in choices)
+            raise ConfigError(f"`{name}` must be {accepted}, got {value!r}")
+        return value
+    return parse
+
+
+def _boolean(name: str) -> Callable[[str], bool]:
+    """
+    Build the parser for a boolean input.
 
     Action inputs arrive as the literal strings "true"/"false" (composite
     actions have no real boolean type), so relying on Python truthiness of a
     non-empty string would make "false" mean True. This accepts
     true/false/1/0/yes/no, case-insensitively.
+    """
+    def parse(value: str) -> bool:
+        normalized = value.strip().lower()
+        if normalized in _TRUE_STRINGS:
+            return True
+        if normalized in _FALSE_STRINGS:
+            return False
+        raise ConfigError(f"`{name}` must be `true` or `false`, got {value!r}")
+    return parse
+
+
+def _size_limit(name: str) -> Callable[[str], float]:
+    """
+    Build the parser for a size limit in KB.
+
+    A negative limit would make every single file a violation, so it is
+    rejected along with anything that isn't a finite number.
+    """
+    def parse(value: str) -> float:
+        try:
+            number = float(value)
+        except ValueError:
+            number = math.nan
+        if not math.isfinite(number):
+            raise ConfigError(f"`{name}` must be a number, got {value!r}")
+        if number < 0:
+            raise ConfigError(f"`{name}` must be 0 or more, got {value.strip()}")
+        return number
+    return parse
+
+
+def _annotation_limit(value: str) -> int:
+    """
+    Parse `max_annotations`.
+
+    A negative number would be read as "unlimited" (the check is
+    `limit > 0`), so it is rejected.
+    """
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ConfigError(f"`max_annotations` must be a whole number, got {value!r}") from exc
+    if number < 0:
+        raise ConfigError(f"`max_annotations` must be 0 or more, got {number}")
+    return number
+
+
+def _extension_list(value: str) -> List[str]:
+    """
+    Split a `disallow_extensions` value into individual extensions.
+
+    A value with no extension in it would build a rule with an empty
+    `match.extensions` list, which imposes NO condition (see
+    `rule_engine.Rule`) and so would disallow every single file instead of
+    none. An empty string means the input is not set.
 
     Args:
-        value: The raw string value.
-        arg_name: Name of the argument, for the error message.
+        value: Extensions separated by commas and/or whitespace, e.g.
+            `"exe, dll, zip"`. Leading dots are optional and matching is
+            case-insensitive (see `rule_engine.matches_extension`).
 
     Returns:
-        The parsed boolean.
+        The individual extension strings, in the order given, with empty
+        entries (from leading/trailing/doubled separators) dropped.
 
     Raises:
-        ConfigError: If `value` is not a recognized boolean spelling.
+        ConfigError: If a non-empty value contains no extension.
     """
-    normalized = value.strip().lower()
-    if normalized in _TRUE_STRINGS:
-        return True
-    if normalized in _FALSE_STRINGS:
-        return False
-    raise ConfigError(
-        f"Invalid boolean value for {arg_name}: {value!r} "
-        f"(expected one of: true, false, 1, 0, yes, no)"
-    )
+    extensions = [part for part in _EXTENSION_LIST_SPLIT_RE.split(value) if part]
+    if value and not extensions:
+        raise ConfigError(f"`disallow_extensions` must list at least one extension, got {value!r}")
+    return extensions
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -113,18 +194,19 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--max-text-size-kb",
-        type=float,
+        type=_size_limit('max_text_size_kb'),
         default=None,
         help="Maximum size for text files in KB (unlimited if not specified)"
     )
     parser.add_argument(
         "--max-binary-size-kb",
-        type=float,
+        type=_size_limit('max_binary_size_kb'),
         default=None,
         help="Maximum size for binary files in KB (unlimited if not specified)"
     )
     parser.add_argument(
         "--disallow-extensions",
+        type=_extension_list,
         default=None,
         help="Extensions to disallow, separated by commas and/or whitespace, "
              "e.g. \"exe, dll, zip\" (leading dots optional)"
@@ -136,31 +218,33 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--fail-on",
-        choices=["error", "any"],
+        type=_choice('fail_on', 'error', 'any'),
+        metavar="{error,any}",
         default="error",
         help="Which violations fail the job: error (errors only) or any (any violation)"
     )
     parser.add_argument(
         "--scan-mode",
-        choices=["history", "diff"],
+        type=_choice('scan_mode', 'history', 'diff'),
+        metavar="{history,diff}",
         default="history",
         help="Scan mode"
     )
     parser.add_argument(
         "--dedupe-blobs",
-        type=str,
+        type=_boolean('dedupe_blobs'),
         default="true",
         help="Deduplicate blob evaluation (true/false)"
     )
     parser.add_argument(
         "--annotate-pr",
-        type=str,
+        type=_boolean('annotate_pr'),
         default="true",
         help="Add PR annotations for violations (true/false)"
     )
     parser.add_argument(
         "--upload-report",
-        type=str,
+        type=_boolean('upload_report'),
         default="true",
         help="Write the report that the comment action reads (true/false); "
              "the action uploads it as an artifact"
@@ -177,12 +261,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--max-annotations",
-        type=int,
+        type=_annotation_limit,
         default=10,
         help="Maximum number of GitHub annotations to emit (0 = unlimited). "
              "GitHub itself caps annotations to 10 warnings + 10 errors + "
-             "10 notices per step regardless of this setting; the job "
-             "summary is not subject to that cap."
+             "10 notices per step regardless of this setting; the job log "
+             "always lists every violation."
     )
     return parser
 
@@ -288,41 +372,24 @@ def _no_base_ref_message() -> str:
     """
     Build the error for when no base ref could be resolved from any source.
 
-    This is deliberately a PR-only tool: it needs `pull_request.base.sha`/
-    `pull_request.head.sha` from the event payload (or an explicit
-    `base_ref`/`head_ref`) to know what range to scan. The single most
-    common way to hit this is wiring the workflow to `on: push` (or leaving
-    the default trigger) instead of `on: pull_request` -- in which case
-    `$GITHUB_EVENT_NAME` names the actual event, and the message should say
-    so explicitly rather than making the user guess from a generic
-    "couldn't resolve a ref" failure.
-
-    A local CLI invocation with explicit `--base-ref`/`--head-ref` never
-    reaches this function at all (it short-circuits resolution above), so
-    this message is only ever seen when auto-detection was expected to work
-    and didn't.
+    The most common way to hit this is wiring the workflow to `on: push`
+    instead of `on: pull_request`, so the message names the event. Without
+    one, this isn't a GitHub Actions run: every event with a pull request
+    has a payload to resolve the refs from.
 
     Returns:
         The `ConfigError` message.
     """
     event_name = os.environ.get('GITHUB_EVENT_NAME')
     if event_name and event_name != 'pull_request':
-        cause = (
-            f"repo-size-guardian only supports the 'pull_request' event, but "
-            f"this run was triggered by a {event_name!r} event, which has no "
-            "pull request to diff against."
-        )
-    else:
-        cause = (
-            "Could not resolve a base ref to compare against: no "
-            "'pull_request' event payload was found, and $GITHUB_BASE_REF is "
-            "not set."
+        return (
+            f"This workflow ran on the {event_name} event, which has no pull "
+            "request. Use `on: pull_request`, or set the `base_ref` and "
+            "`head_ref` inputs."
         )
     return (
-        f"{cause} Fix: either set this workflow's trigger to `on: "
-        "pull_request`, or supply `base_ref`/`head_ref` explicitly (the "
-        "action's `base_ref`/`head_ref` inputs, or `--base-ref`/`--head-ref` "
-        "on the CLI)."
+        "No pull request to scan. When running outside GitHub Actions, set "
+        "`--base-ref`."
     )
 
 
@@ -347,78 +414,64 @@ def _resolve_sha(ref: str) -> str:
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        raise ConfigError(f"Could not resolve ref {ref!r}: {exc.stderr.strip()}") from exc
+        raise ConfigError(f"Could not resolve ref `{ref}`: {exc.stderr.strip()}") from exc
     return result.stdout.strip()
 
 
-def _missing_object_message(ref: str, side: str) -> Optional[str]:
+def _missing_object_error(ref: str, side: str, is_input: bool) -> Optional[ConfigError]:
     """
-    Build a specific ConfigError message when `ref` names no object at all
-    in this checkout, or return None if `ref` does resolve to something.
+    Build the error for a ref that names no object in this checkout.
 
-    `git merge-base` fails identically (non-zero exit, often with no
-    stderr at all) whether the two commits genuinely share no common
-    ancestor, or one side simply isn't an object this checkout has ever
-    seen. The generic message below points at `fetch-depth: 0` and
-    force-pushes either way, which is actively misleading for the most
-    common real cause of a *missing head*: `pull_request.head.sha` (from
-    the event payload) naming a commit that GitHub's `refs/pull/N/merge`
-    ref -- what `actions/checkout` actually fetches for a `pull_request`
-    event -- no longer points at. This typically happens after a push to
-    the PR branch that now conflicts with the base branch, at which point
-    GitHub stops updating the merge ref. `fetch-depth: 0` does not fix
-    this at all: there is nothing missing from history, the specific
-    commit named in the event payload just isn't the one that got
-    checked out. Checking with `git cat-file -e` (via `git_cat_file_exists`,
-    already used by type_detector.py) is cheap and disambiguates the two
-    cases before falling back to the generic message.
+    `git merge-base` fails identically (non-zero exit, often with no stderr
+    at all) whether the two commits share no common ancestor, or one side
+    isn't in this checkout. The second has its own causes:
+
+    - The ref is an input, and the input is wrong.
+    - The head is `pull_request.head.sha`, but `refs/pull/N/merge`, which
+      `actions/checkout` fetches, no longer points at it. This typically
+      happens after a push that conflicts with the base branch, at which
+      point GitHub stops updating that ref. It is up to the pull request's
+      author to resolve, not a problem with the setup.
+    - The base branch wasn't fetched, and the event's older base commit
+      isn't there either.
 
     Args:
         ref: The base or head ref/SHA that was passed to `git merge-base`.
-        side: 'head' or 'base', to pick the right wording.
+        side: `'head'` or `'base'`.
+        is_input: Whether `ref` comes from the `base_ref`/`head_ref` input.
 
     Returns:
-        A specific ConfigError message if `ref` is not a resolvable
-        object in this checkout, else None.
+        The error, or None if `ref` does exist.
     """
     if git_cat_file_exists(ref):
         return None
+    if is_input:
+        return ConfigError(
+            f"`{side}_ref` is set to `{ref}`, which isn't in this checkout. Check the value.")
     if side == 'head':
-        return (
-            f"the PR head commit `{ref}` from the event payload is not "
-            "present in this checkout. This usually means GitHub's merge "
-            "ref for this PR is stale, which can happen after a push that "
-            "conflicts with the base branch. Re-run the workflow, or push "
-            "an empty commit to refresh the PR."
-        )
-    return (
-        f"the PR base commit `{ref}` from the event payload is not present "
-        "in this checkout. This usually means the base branch was "
-        "force-pushed after this checkout's history was fetched. Re-run "
-        "the workflow, or pass base_ref/--base-ref explicitly to pin a "
-        "specific commit."
-    )
+        return ConfigError(
+            f"The commit to scan, `{ref}`, isn't in this checkout. Resolve any "
+            "conflicts with the base branch, then push to the pull request again.",
+            blame_setup=False)
+    return ConfigError(
+        f"The base commit, `{ref}`, isn't in this checkout. Fetch the base "
+        "branch before this step.")
 
 
-def _merge_base_or_config_error(base_ref: str, head_ref: str) -> str:
+def _merge_base_or_config_error(base_ref: str, head_ref: str, base_is_input: bool = False,
+                                head_is_input: bool = False) -> str:
     """
     Compute the merge-base of two refs, or raise an actionable ConfigError.
 
     `git merge-base` exits non-zero with *no output at all* when the two
-    commits share no common ancestor (unrelated histories, or a base
-    branch that was force-pushed so its old tip is no longer reachable).
-    Letting that surface as a bare `CalledProcessError` would print
-    "git command failed: Command '[...]' returned non-zero exit status 1",
-    which tells the user nothing about what to do.
-
-    Before falling back to that generic message, checks whether `head_ref`
-    (then `base_ref`) is actually an object in this checkout at all --
-    see `_missing_object_message` for why that case needs its own,
-    differently-targeted message.
+    commits share no common ancestor. Letting that surface as a bare
+    `CalledProcessError` would tell the user nothing about what to do.
 
     Args:
         base_ref: Base ref (older side).
         head_ref: Head ref (newer side).
+        base_is_input: Whether `base_ref` comes from the input of that name.
+        head_is_input: Whether `head_ref` comes from the input of that name.
 
     Returns:
         The merge-base commit SHA.
@@ -428,89 +481,26 @@ def _merge_base_or_config_error(base_ref: str, head_ref: str) -> str:
             cannot be resolved.
     """
     try:
-        merge_base = get_merge_base(base_ref, head_ref)
+        return get_merge_base(base_ref, head_ref)
     except subprocess.CalledProcessError as exc:
-        missing = (_missing_object_message(head_ref, 'head')
-                   or _missing_object_message(base_ref, 'base'))
+        missing = (_missing_object_error(head_ref, 'head', head_is_input)
+                   or _missing_object_error(base_ref, 'base', base_is_input))
         if missing:
-            raise ConfigError(missing) from exc
-
-        stderr = exc.stderr
-        if isinstance(stderr, bytes):  # pragma: no cover - get_merge_base uses text=True
-            stderr = stderr.decode('utf-8', errors='replace')
-        detail = (stderr or '').strip()
+            raise missing from exc
+        detail = (exc.stderr or '').strip()
+        if detail:
+            raise ConfigError(
+                f"Could not compare `{base_ref}` with `{head_ref}`: {detail}") from exc
         raise ConfigError(
-            f"Could not compute a merge base between base ref {base_ref!r} and "
-            f"head ref {head_ref!r}"
-            + (f": {detail}" if detail else " (they share no common ancestor)")
-            + ". Check that both refs exist in this checkout and that "
-            "`actions/checkout` ran with `fetch-depth: 0`; if the base "
-            "branch was force-pushed, re-run the workflow or pass "
-            "--base-ref/base_ref explicitly."
-        ) from exc
-    if not merge_base:
-        raise ConfigError(
-            f"git merge-base returned nothing for base ref {base_ref!r} and "
-            f"head ref {head_ref!r}; they appear to share no common ancestor."
-        )
-    return merge_base
-
-
-def _validate_args(args: argparse.Namespace) -> None:
-    """
-    Reject a handful of inputs that would otherwise degrade silently
-    instead of erroring.
-
-    A negative `--max-annotations` would be read as "unlimited" (the
-    0-means-unlimited check is `limit > 0`), and a negative size threshold
-    would make every single file a violation. A `--disallow-extensions`
-    value that parses to zero extensions would build a rule with an empty
-    `match.extensions` list, which imposes NO condition (see
-    `rule_engine.Rule`) and so would match -- and disallow -- every single
-    file instead of none. All three are typos, and all three are far
-    better reported as a configuration error than acted on.
-
-    Args:
-        args: Parsed CLI arguments.
-
-    Raises:
-        ConfigError: If any of the above inputs is invalid.
-    """
-    if args.max_annotations < 0:
-        raise ConfigError(
-            f"--max-annotations must be >= 0 (0 means unlimited), got "
-            f"{args.max_annotations}"
-        )
-    for name, value in (('--max-text-size-kb', args.max_text_size_kb),
-                        ('--max-binary-size-kb', args.max_binary_size_kb)):
-        if value is not None and value < 0:
-            raise ConfigError(f"{name} must be >= 0, got {format_number(value)}")
-
-    if args.disallow_extensions and not _parse_extension_list(args.disallow_extensions):
-        raise ConfigError(
-            f"--disallow-extensions {args.disallow_extensions!r} contains no extensions"
-        )
+            f"`{base_ref}` and `{head_ref}` have no commit in common. If the "
+            "history of the base branch was rewritten, rebase the pull request "
+            "onto it.",
+            blame_setup=False) from exc
 
 
 # ---------------------------------------------------------------------------
 # Rules: the policy file's rules, or the quick-start inputs acting as rules
 # ---------------------------------------------------------------------------
-
-def _parse_extension_list(raw: str) -> List[str]:
-    """
-    Split a `--disallow-extensions` value into individual extensions.
-
-    Args:
-        raw: Extensions separated by commas and/or whitespace, e.g.
-            `"exe, dll, zip"`. Leading dots are optional and matching is
-            case-insensitive (see `rule_engine.matches_extension`).
-
-    Returns:
-        The individual extension strings, in the order given, with empty
-        entries (from leading/trailing/doubled separators) dropped.
-    """
-    return [part for part in _EXTENSION_LIST_SPLIT_RE.split(raw.strip()) if part]
-
 
 def _quick_start_input_is_set(name: str, args: argparse.Namespace) -> bool:
     """Whether the named quick-start input was actually set."""
@@ -530,15 +520,13 @@ def _quick_start_rule_dict(name: str, args: argparse.Namespace) -> Dict[str, Any
     """
     Build the plain policy-schema dict for one quick-start input's rule.
 
-    Used both to synthesize the real `Rule` objects (via `Policy.from_dict`,
-    so a quick-start rule is validated exactly like a policy one) and to
-    render the ready-to-paste YAML in the policy/inputs conflict message,
-    guaranteeing the two always agree.
+    Turned into a `Rule` by `Policy.from_dict`, so a quick-start rule is
+    validated exactly like a policy one.
     """
     if name == 'disallow_extensions':
         return {
             'id': name,
-            'match': {'extensions': _parse_extension_list(args.disallow_extensions)},
+            'match': {'extensions': args.disallow_extensions},
             'action': 'error',
         }
     if name == 'max_text_size_kb':
@@ -565,21 +553,6 @@ def _quick_start_rules(args: argparse.Namespace, names: List[str]) -> List[Rule]
     return policy.rules
 
 
-def _policy_input_conflict_message(policy_path: str, names: List[str],
-                                   args: argparse.Namespace) -> str:
-    """
-    Build the ConfigError message for a policy file combined with one or
-    more quick-start inputs (mutually exclusive -- see `_load_rules`).
-    """
-    rules_yaml = yaml.safe_dump(
-        {'rules': [_quick_start_rule_dict(name, args) for name in names]}, sort_keys=False)
-    return (
-        "Policy file '{0}' can't be combined with the {1} input(s). Remove "
-        "the input(s) from the workflow, or add these rules to the policy "
-        "file:\n\n{2}"
-    ).format(policy_path, ', '.join(names), rules_yaml)
-
-
 def _load_rules(args: argparse.Namespace) -> Tuple[List[Rule], bool]:
     """
     Load the rules to evaluate against: the policy file's, or the
@@ -601,7 +574,10 @@ def _load_rules(args: argparse.Namespace) -> Tuple[List[Rule], bool]:
     quick_start_names = _set_quick_start_input_names(args)
 
     if file_exists and quick_start_names:
-        raise ConfigError(_policy_input_conflict_message(policy_path, quick_start_names, args))
+        inputs = ', '.join(f'`{name}`' for name in quick_start_names)
+        raise ConfigError(
+            f"The policy file `{policy_path}` can't be used together with these "
+            f"inputs: {inputs}. Remove one or the other.")
 
     if file_exists:
         policy, _found = load_policy(policy_path)
@@ -633,25 +609,19 @@ def _is_shallow_repository() -> bool:
         )
     except subprocess.CalledProcessError as exc:
         raise ConfigError(
-            f"Could not determine whether this is a shallow clone: {exc.stderr.strip()}"
+            "Git can't read a repository here. Add an `actions/checkout` step with "
+            f"`fetch-depth: 0` before this action. Git said: {exc.stderr.strip()}"
         ) from exc
     return result.stdout.strip() == 'true'
 
 
 _SHALLOW_CLONE_MESSAGE = """\
-this checkout is a SHALLOW clone, but repo-size-guardian requires full \
-commit history to compute the merge-base and walk the commits a PR \
-introduces.
+The checkout doesn't have the full history. Set `fetch-depth: 0` on \
+`actions/checkout`:
 
-Fix: set `fetch-depth: 0` on your `actions/checkout` step, e.g.:
-
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
-        fetch-depth: 0
-
-A shallow checkout (the default `fetch-depth: 1`) only has the tip commit, \
-so `git merge-base` and history walks cannot see the PR's actual commits -- \
-this would make history scanning silently look at little or nothing.\
+        fetch-depth: 0\
 """
 
 
@@ -707,48 +677,29 @@ def _enumerate_diff_blobs(merge_base: str, head_ref: str, head_sha: str) -> List
 # Warnings that don't fail the run
 # ---------------------------------------------------------------------------
 
-def _warn_if_nothing_enforced(rules: List[Rule], used_policy_file: bool, policy_path: str) -> None:
+def _warn_if_nothing_enforced(missing_rules: Optional[str], policy_path: str) -> None:
     """
-    Emit a prominent warning if there are no rules to evaluate at all.
-
-    This fires when the rule list is empty: either a policy file was found
-    but declares no rules, no policy file was found and none of the three
-    quick-start inputs was set, or a policy file was found with no rules
-    while no quick-start input was set either. Never fails the run.
+    Emit a warning if there are no rules to evaluate at all. Never fails the
+    run.
 
     Args:
-        rules: The rules that will actually be evaluated.
-        used_policy_file: Whether a policy file was found at `policy_path`.
+        missing_rules: `'empty_policy'`, `'no_policy'`, or None if there is
+            at least one rule.
         policy_path: The configured policy path, for the message.
     """
-    if rules:
+    if missing_rules is None:
         return
-
-    if used_policy_file:
-        reason = f"the policy file at '{policy_path}' has no rules"
+    if missing_rules == 'empty_policy':
+        reason = f"the policy file `{policy_path}` has no rules."
     else:
-        reason = f"no policy file was found at '{policy_path}'"
-
-    print("=" * 78)
-    print("WARNING: repo-size-guardian is not enforcing anything.")
-    print(f"({reason}, and none of disallow_extensions / max_text_size_kb / "
-          f"max_binary_size_kb was set)")
-    print("A passing ('clean') result from this run is meaningless.")
-    print("Fix: add rules to your policy file's `rules:` list, or set the")
-    print("     disallow_extensions / max_text_size_kb / max_binary_size_kb inputs.")
-    print("=" * 78)
+        reason = (f"there is no policy file at `{policy_path}`, and none of "
+                  "`disallow_extensions`, `max_text_size_kb` or "
+                  "`max_binary_size_kb` is set.")
     # `stream=sys.stdout` is passed explicitly (looked up at call time)
     # rather than relying on emit_warning's own default argument, which is
     # bound once at reporting.py's import time -- see the same note on the
     # `report(...)` call in `run()`.
-    emit_warning(
-        "repo-size-guardian: no policy rules and none of disallow_extensions, "
-        "max_text_size_kb, max_binary_size_kb are configured, so nothing is "
-        "being enforced and a passing result means nothing was checked. Add "
-        "rules to your policy file's `rules:` list, or set one of those "
-        "inputs.",
-        stream=sys.stdout,
-    )
+    emit_warning(f"repo-size-guardian: Nothing was checked: {reason}", stream=sys.stdout)
 
 
 def _warn_if_mime_matching_unavailable(rules: List[Rule]) -> None:
@@ -771,30 +722,25 @@ def _warn_if_mime_matching_unavailable(rules: List[Rule]) -> None:
         return
 
     emit_warning(
-        "repo-size-guardian: your policy matches on MIME types, but the "
-        "`file` command is not available on this runner. MIME detection "
-        "falls back to content heuristics, which report no MIME type, so "
-        "every mime_types entry in your policy will match nothing. Install "
-        "`file` (e.g. `apt-get install -y file`) or match on globs/"
-        "extensions instead.",
+        "repo-size-guardian: `mime_types` conditions match nothing, because "
+        "this runner doesn't have the `file` command. Install it, e.g. with "
+        "`apt-get install -y file`, or use `globs` or `extensions` instead.",
         stream=sys.stdout,
     )
 
 
 def _warn_if_transient_matching_unavailable(rules: List[Rule], scan_mode: str) -> None:
     """
-    Warn if the rules match on transient/transient_version but scan_mode is
-    'diff', where neither condition can ever hold.
+    Warn if a rule requires `transient: true` or `transient_version: true`
+    in `scan_mode: diff`, where neither can hold.
 
     `scan_mode: 'diff'` only ever sees the net merge-base..head diff, which
     collapses a file added and later removed or replaced back out of
     existence (see `_enumerate_diff_blobs`) -- exactly the file versions
-    `transient`/`transient_version` exist to catch. Every blob's own
-    `is_transient`/`is_transient_version` is unconditionally `False` in this
-    mode (see `transience.py`), so a rule matching on either key silently
-    matches nothing, which looks exactly like a clean scan. Only warn when a
-    rule actually relies on one of these keys, to keep the log quiet for
-    everyone else.
+    these conditions exist to catch. A rule requires all of its conditions,
+    so such a rule silently matches nothing, which looks exactly like a
+    clean scan. The value `false` always holds in this mode, so a rule that
+    uses it works as written.
 
     Args:
         rules: The rules that will actually be evaluated.
@@ -803,16 +749,14 @@ def _warn_if_transient_matching_unavailable(rules: List[Rule], scan_mode: str) -
     if scan_mode != 'diff':
         return
     uses_transient = any(
-        rule.match_transient is not None or rule.match_transient_version is not None
-        for rule in rules)
+        rule.match_transient or rule.match_transient_version for rule in rules)
     if not uses_transient:
         return
 
     emit_warning(
-        "repo-size-guardian: your policy matches on transient or "
-        "transient_version, but scan_mode is 'diff', which only sees the "
-        "final diff, so these conditions never match. Use scan_mode: "
-        "history.",
+        "repo-size-guardian: Rules with `transient: true` or "
+        "`transient_version: true` match nothing with `scan_mode: diff`. Use "
+        "`scan_mode: history`, or remove these rules.",
         stream=sys.stdout,
     )
 
@@ -902,9 +846,9 @@ def run(args: argparse.Namespace) -> int:
     """
     Execute the scan pipeline for already-parsed arguments.
 
-    Inputs are validated and the rules loaded (policy file or quick-start
-    inputs) before any git command runs at all, so a broken setup fails
-    fast and never produces violations.
+    The rules are loaded (policy file or quick-start inputs) before any git
+    command runs at all, so a broken setup fails fast and never produces
+    violations.
 
     Args:
         args: Parsed CLI arguments.
@@ -912,11 +856,6 @@ def run(args: argparse.Namespace) -> int:
     Returns:
         The process exit code (0 clean, 1 violations, 2 configuration error).
     """
-    _validate_args(args)
-    dedupe_blobs = _parse_bool(args.dedupe_blobs, '--dedupe-blobs')
-    annotate_pr = _parse_bool(args.annotate_pr, '--annotate-pr')
-    upload_report = _parse_bool(args.upload_report, '--upload-report')
-
     rules, used_policy_file = _load_rules(args)
 
     if _is_shallow_repository():
@@ -926,7 +865,8 @@ def run(args: argparse.Namespace) -> int:
         raise ConfigError(_SHALLOW_CLONE_MESSAGE)
 
     base_ref, head_ref = resolve_refs(args)
-    merge_base = _merge_base_or_config_error(base_ref, head_ref)
+    merge_base = _merge_base_or_config_error(
+        base_ref, head_ref, base_is_input=bool(args.base_ref), head_is_input=bool(args.head_ref))
     head_sha = _resolve_sha(head_ref)
 
     blobs, commits_scanned = _collect_blobs(
@@ -936,34 +876,44 @@ def run(args: argparse.Namespace) -> int:
     augment_blob_objects_with_types(blobs)
     augment_blob_objects_with_transience(blobs, args.scan_mode, merge_base, head_sha)
 
-    _warn_if_nothing_enforced(rules, used_policy_file, args.policy_path)
+    missing_rules = None
+    if not rules:
+        missing_rules = 'empty_policy' if used_policy_file else 'no_policy'
+    _warn_if_nothing_enforced(missing_rules, args.policy_path)
     _warn_if_mime_matching_unavailable(rules)
     _warn_if_transient_matching_unavailable(rules, args.scan_mode)
 
-    eval_config = EvaluationConfig(dedupe_blobs=dedupe_blobs)
+    eval_config = EvaluationConfig(dedupe_blobs=args.dedupe_blobs)
     # stream=sys.stdout is passed explicitly for the same reason as the
     # report(...) call below: a default argument bound at evaluator.py's
     # import time would bypass a test's contextlib.redirect_stdout.
     entries = evaluate_blobs(blobs, rules, eval_config, stream=sys.stdout)
 
-    unique_blobs = len({blob.blob_sha for blob in blobs if blob.blob_sha})
     stats = ScanStats(
         commits_scanned=commits_scanned,
-        blobs_scanned=len(blobs),
-        unique_blobs=unique_blobs,
+        file_changes=len(blobs),
+        scan_mode=args.scan_mode,
+        missing_rules=missing_rules,
     )
-    report_config = ReportConfig(annotate_pr=annotate_pr, max_annotations=args.max_annotations)
+    report_config = ReportConfig(
+        annotate_pr=args.annotate_pr,
+        max_annotations=args.max_annotations,
+        fail_on=args.fail_on,
+        policy_path=args.policy_path,
+    )
+    failed = has_failing_violations(entries, args.fail_on)
     # Pass sys.stdout explicitly rather than relying on `report`'s default
     # argument (bound once, at reporting.py's import time): callers such as
     # tests that swap sys.stdout at runtime (contextlib.redirect_stdout)
     # would otherwise have their capture silently bypassed.
-    report(entries, stats, report_config, stream=sys.stdout)
+    report(entries, stats, report_config, failed, stream=sys.stdout)
 
-    failed = has_failing_violations(entries, args.fail_on)
-    if upload_report:
+    if args.upload_report:
         pull_request = _read_event_pull_request(os.environ.get('GITHUB_EVENT_PATH')) or {}
-        write_report(build_report(entries, failed, args.policy_path, pull_request.get('number')),
-                     report_config.github_output_path)
+        write_report(
+            build_report(entries, failed, args.fail_on, stats, args.policy_path,
+                         pull_request.get('number')),
+            report_config.github_output_path)
 
     return EXIT_VIOLATIONS if failed else EXIT_OK
 
@@ -974,8 +924,8 @@ _ISSUE_TRACKER_URL = "https://github.com/technic960183/repo-size-guardian/issues
 #: so a reader lands on "this repository's setup is broken" rather than
 #: mistaking exit code 2 for a bug in the tool or a policy violation.
 _CONFIG_ERROR_SENTENCE = (
-    "This is a problem with this repository's repo-size-guardian setup, "
-    "not with the pull request. A maintainer needs to fix it."
+    "This is a problem with the repo-size-guardian setup, not with your files. "
+    "If this pull request doesn't change the setup, ask a maintainer to fix it."
 )
 
 
@@ -1000,7 +950,7 @@ def _write_status_summary(status: str, message: str, sentence: Optional[str] = N
     append_to_file(step_summary_path, content)
 
 
-def _report_config_error(message: str) -> None:
+def _report_config_error(message: str, blame_setup: bool = True) -> None:
     """
     Print a configuration/usage-error message to stderr, mirror it (with an
     added explanation of whose problem this is) as a GitHub ``::error::``
@@ -1020,10 +970,14 @@ def _report_config_error(message: str) -> None:
     Args:
         message: The fully-formatted ``"repo-size-guardian: error: ..."``
             message.
+        blame_setup: See `ConfigError`.
     """
+    sentence = _CONFIG_ERROR_SENTENCE if blame_setup else None
     print(message, file=sys.stderr)
-    emit_error_annotation(f"{message} {_CONFIG_ERROR_SENTENCE}", stream=sys.stdout)
-    _write_status_summary("Configuration error", message, _CONFIG_ERROR_SENTENCE)
+    # In its own paragraph, since a message can end in an example to copy.
+    emit_error_annotation(f"{message}\n\n{sentence}" if sentence else message,
+                          stream=sys.stdout)
+    _write_status_summary("Configuration error", message, sentence)
 
 
 def _internal_error_message(exc: BaseException) -> str:
@@ -1044,22 +998,19 @@ def _internal_error_message(exc: BaseException) -> str:
         ``::error::`` annotation.
     """
     return (
-        "repo-size-guardian v{0}: internal error ({1}: {2}). This is a BUG in "
-        "repo-size-guardian itself, not a policy violation in your PR -- see "
-        "the traceback above for details, and please report it (with that "
-        "traceback) at {3}".format(__version__, type(exc).__name__, exc, _ISSUE_TRACKER_URL)
+        "repo-size-guardian v{0}: internal error ({1}: {2}). This is a bug in "
+        "repo-size-guardian, not a problem with your pull request. Please "
+        "report it with the traceback from the job log: {3}".format(
+            __version__, type(exc).__name__, exc, _ISSUE_TRACKER_URL)
     )
 
 
 def main() -> int:
     """Main CLI entry point."""
-    parser = _build_arg_parser()
-    args = parser.parse_args()
-
     try:
-        return run(args)
+        return run(_build_arg_parser().parse_args())
     except ConfigError as exc:
-        _report_config_error(f"repo-size-guardian: error: {exc}")
+        _report_config_error(f"repo-size-guardian: error: {exc}", exc.blame_setup)
         return EXIT_CONFIG_ERROR
     except PolicyError as exc:
         _report_config_error(f"repo-size-guardian: error: {exc}")

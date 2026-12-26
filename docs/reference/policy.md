@@ -18,7 +18,7 @@ An empty file, a file containing only `null`, and `rules` set to `null` or
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `id` | string | none | Name shown in reports. Must be unique among rules that set one. Without an `id`, the rule is named `rules[N]` (0-based). |
-| `description` | string | none | Shown in the report in place of `Matched rule '<name>'`. |
+| `description` | string | none | Shown in the report in place of `Matches the rule '<name>'`. |
 | `match` | mapping | required | At least one condition from [Match conditions](#match-conditions). |
 | `action` | `warn`, `error` or `stop` | `error` | What a match does. See [How rules are applied](#how-rules-are-applied). |
 
@@ -68,7 +68,7 @@ above `warn`). See the [output reference](output.md) for the report format.
   add quotes.
 - A file version whose size can't be read never matches a `size` condition.
   The run prints a warning naming the file:
-  `repo-size-guardian: could not read the size of <path> (commit <short sha>), so size conditions can't match it. The checkout may be incomplete.`
+  `Couldn't read the size of <path> (commit <short sha>), so it wasn't checked against any size limit. The checkout may be incomplete.`
 - Reports show sizes in B, KB, MB or GB, each 1024 times the one before.
 - A file tracked by Git LFS is checked at the size of its pointer file.
 
@@ -164,12 +164,13 @@ condition.
   every intermediate edit to a file, not only an oversized one.
 
 Both need `scan_mode: history`; see [Scan modes](workflow.md#scan-modes). In
-`diff` mode, which only sees the final result, they're always `false`, and a
-policy that matches on either gets one warning:
-`repo-size-guardian: your policy matches on transient or transient_version, but scan_mode is 'diff', which only sees the final diff, so these conditions never match. Use scan_mode: history.`
+`diff` mode, which only sees the final result, they're always `false`, so a
+rule that requires `true` matches nothing. The run prints a warning if the
+policy has such a rule.
 
-A report row for a transient version adds this note to its reason:
-`This version of <path> was removed or replaced later in this pull request, but it stays in the history.`
+Whether or not a rule uses these keys, the report
+[says so](output.md#job-log) when a later commit deletes or changes a file it
+lists.
 
 ## Validation
 
@@ -184,8 +185,8 @@ The whole file is checked before scanning. Any of these stops the run with
   least one.
 - An empty list, such as `globs: []`.
 - A `size` value that isn't one operator, number and unit in a quoted
-  string, e.g. `'rules[2]'.match.size must be one condition such as
-  ">500KB" or "<=6MB", got '500'`.
+  string, e.g. `` `rules[2].match.size` must be one condition such as
+  ">500KB" or "<=6MB", got '500' ``.
 - Two rules with the same `id`.
 - An `action` other than `warn`, `error` or `stop`.
 
@@ -193,5 +194,5 @@ When the YAML itself fails to parse because a `size` value or a glob
 starting with `*`, `!` or `#` wasn't quoted, the message adds a reminder to
 quote it.
 
-An empty file, a file containing only `null`, and a key set to `null` are
-all valid and mean "not set".
+Setting `rules`, `id`, `description` or a match condition to `null` is the
+same as leaving it out. `match: null` and `action: null` are errors.
