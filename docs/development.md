@@ -148,6 +148,7 @@ rm -rf /tmp/rsg-demo
 ## Project structure
 
 - `repo_size_guardian/` - Main Python package
+- `comment/action.yml` - Metadata of the action that comments on a pull request
 - `tests/` - Test suite
 - `docs/` - Documentation
 - `action.yml` - GitHub Action metadata

@@ -2,11 +2,13 @@
 
 Set up repo-size-guardian and read your first report.
 
-## 1. Add the workflow
+## 1. Add the workflows
 
-Create `.github/workflows/repo-size-guardian.yml`:
+Create `.github/workflows/repo-size-guardian.yml`, which checks each pull
+request:
 
 ```yaml
+name: Repo Size Guardian
 on: pull_request
 
 jobs:
@@ -22,9 +24,34 @@ jobs:
 `fetch-depth: 0` checks out the full history, which the action needs to scan
 every commit in a pull request.
 
+Then create `.github/workflows/repo-size-guardian-comment.yml`, which lists
+the files it finds in a comment on the pull request:
+
+```yaml
+name: Repo Size Guardian comment
+on:
+  workflow_run:
+    workflows: [Repo Size Guardian]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: technic960183/repo-size-guardian/comment@v1
+```
+
+Comments start once this second file is on your default branch. Until then,
+read the results in the job summary.
+
 ## 2. Set your limits
 
-Add inputs to the action step:
+Add inputs to the action step in the first file:
 
 ```yaml
       - uses: technic960183/repo-size-guardian@v1
@@ -52,7 +79,8 @@ when you're ready to enforce them.
 
 ## 4. Open a pull request
 
-The job summary and the job log show what was found:
+The comment, the job summary and the job log show what was found. The log
+looks like this:
 
 ```
 Repo Size Guardian scan report

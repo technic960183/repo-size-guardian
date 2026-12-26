@@ -383,6 +383,26 @@ jobs:
         fi
         echo "OK: composite-action outputs propagate correctly through a failing, continue-on-error step."
 
+    # The comment action itself only runs on `workflow_run`, from the
+    # default branch, so this job can cover no more than the report it reads.
+    - name: "Scenario 2: download the report the failed scan uploaded"
+      uses: actions/download-artifact@v8
+      with:
+        name: repo-size-guardian-report
+        path: ${{ runner.temp }}/report
+
+    - name: "Scenario 2: assert the report names the offending path"
+      run: |
+        set -euo pipefail
+        python - "${RUNNER_TEMP}/report/repo-size-guardian-report.json" <<'EOF'
+        import sys
+        from repo_size_guardian.report_file import parse_report
+        with open(sys.argv[1], encoding='utf-8') as handle:
+            report = parse_report(handle.read())
+        assert report.failed, report
+        assert [item.path for item in report.files] == ['data/big.bin'], report
+        EOF
+
     # Direct CLI invocation, so the job summary it writes is THIS step's own
     # $GITHUB_STEP_SUMMARY and can still be read back here. See the long
     # note above the "Set up Python" step for why this cannot be folded into

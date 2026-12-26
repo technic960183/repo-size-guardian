@@ -1,0 +1,28 @@
+name: 'Repo Size Guardian Comment'
+description: "Comments the violating files Repo Size Guardian found on the pull request, including one from a fork."
+author: 'Yuan-Ming Hsu'
+
+inputs:
+  github_token:
+    description: 'Token used to read the report and write the comment'
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.x'
+
+    - name: Comment on the pull request
+      shell: bash
+      # This job holds a write token, so the package is run from the action's
+      # own checkout instead of being installed: that would download its
+      # dependencies, which the comment doesn't need.
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        PYTHONPATH: ${{ github.action_path }}/..
+        PYTHONSAFEPATH: '1'
+      run: python -m repo_size_guardian.comment
