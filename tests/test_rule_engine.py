@@ -413,9 +413,9 @@ class TestParseSizeConditionInvalid(unittest.TestCase):
 
     def _assert_raises_with_example(self, value):
         with self.assertRaises(PolicyError) as ctx:
-            parse_size_condition(value, "'rules[2]'.match.size")
+            parse_size_condition(value, "rules[2].match.size")
         message = str(ctx.exception)
-        self.assertIn("'rules[2]'.match.size", message)
+        self.assertIn("`rules[2].match.size`", message)
         self.assertIn('">500KB"', message)
         self.assertIn('"<=6MB"', message)
         self.assertIn(repr(value), message)
@@ -808,30 +808,38 @@ class TestPolicyFromDictErrors(unittest.TestCase):
 
     def test_empty_list_condition(self):
         self.assertPolicyErrorMentions(
-            {'rules': [{'match': {'globs': []}}]}, "'rules[0]'.match.globs", 'at least one entry')
+            {'rules': [{'match': {'globs': []}}]}, "`rules[0].match.globs`", 'at least one entry')
 
     def test_empty_list_beside_another_condition(self):
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'extensions': [], 'binary': True}}]},
-            "'rules[0]'.match.extensions", 'at least one entry')
+            "`rules[0].match.extensions`", 'at least one entry')
 
     def test_match_with_only_null_conditions(self):
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'binary': None, 'size': None}}]},
-            "'rules[0]'.match", 'at least one condition')
+            "`rules[0].match`", 'at least one condition')
 
     def test_match_with_only_null_transient_conditions(self):
         message = self.assertPolicyErrorMentions(
             {'rules': [{'match': {'transient': None, 'transient_version': None}}]},
-            "'rules[0]'.match", 'at least one condition')
+            "`rules[0].match`", 'at least one condition')
         self.assertIn('transient', message)
         self.assertIn('transient_version', message)
+
+    def test_action_that_is_a_list(self):
+        self.assertPolicyErrorMentions(
+            {'rules': [{'match': {'binary': True}, 'action': ['warn']}]}, 'action', 'warn')
+
+    def test_unknown_keys_of_different_types(self):
+        # YAML reads an unquoted `on` as True.
+        self.assertPolicyErrorMentions({'rules': [{True: 1, 'foo': 2}]}, 'Unknown key')
 
     def test_null_glob_entry_points_at_quoting(self):
         # An unquoted "#pattern" list item is a YAML comment, leaving null.
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'globs': ['*.log', None]}}]},
-            "'rules[0]'.match.globs", "starts with '#' must be in quotes")
+            "`rules[0].match.globs`", "starts with '#' must be in quotes")
 
     def test_unknown_key_in_rule(self):
         self.assertPolicyErrorMentions(
@@ -905,7 +913,7 @@ class TestPolicyFromDictErrors(unittest.TestCase):
     def test_rule_size_number_instead_of_string(self):
         message = self.assertPolicyErrorMentions(
             {'rules': [{'match': {'size': 500}}]},
-            "'rules[0]'.match.size", '">500KB"', '"<=6MB"')
+            "`rules[0].match.size`", '">500KB"', '"<=6MB"')
         self.assertIn('500', message)
 
     def test_rule_size_missing_unit(self):
@@ -913,6 +921,13 @@ class TestPolicyFromDictErrors(unittest.TestCase):
 
     def test_rule_size_equals_operator_rejected(self):
         self.assertPolicyErrorMentions({'rules': [{'match': {'size': '=500KB'}}]}, 'match.size')
+
+    def test_invalid_glob(self):
+        for glob in ('!', '[z-a]', 'docs\\'):
+            with self.subTest(glob=glob):
+                self.assertPolicyErrorMentions(
+                    {'rules': [{'match': {'binary': True}}, {'match': {'globs': ['*.md', glob]}}]},
+                    "`rules[1].match.globs`", 'invalid glob', repr(glob))
 
     def test_globs_list_with_non_string_item(self):
         self.assertPolicyErrorMentions(
@@ -1065,6 +1080,23 @@ class TestLoadPolicy(unittest.TestCase):
         with self.assertRaises(PolicyError) as ctx:
             load_policy(path)
         self.assertIn("start with '*', '!' or '#'", str(ctx.exception))
+
+    def test_quoting_hint_inside_flow_collections(self):
+        for match in ('{ size: >500KB }', '{ globs: [*.md] }', '{ globs: [!keep.log] }',
+                      '{ globs: [#x] }'):
+            with self.subTest(match):
+                path = self._write('flow.yml', f'rules:\n  - match: {match}\n')
+                with self.assertRaises(PolicyError) as ctx:
+                    load_policy(path)
+                self.assertIn('Put quotes around size values', str(ctx.exception))
+
+    def test_file_that_is_not_utf8_is_named(self):
+        path = os.path.join(self.tmp_dir, 'latin1.yml')
+        with open(path, 'wb') as fh:
+            fh.write(b'# caf\xe9\n')
+        with self.assertRaises(PolicyError) as ctx:
+            load_policy(path)
+        self.assertIn("latin1.yml` isn't valid UTF-8", str(ctx.exception))
 
     def test_no_quoting_hint_for_an_unrelated_yaml_error(self):
         path = self._write('other_bad.yml', 'rules: [unclosed\n')

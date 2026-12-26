@@ -25,7 +25,7 @@ import unittest
 import yaml
 
 from repo_size_guardian.main import _build_arg_parser
-from repo_size_guardian.reporting import ReportConfig, write_github_output
+from repo_size_guardian.reporting import ReportConfig, ScanStats, write_github_output
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ACTION_YML = os.path.join(_REPO_ROOT, 'action.yml')
@@ -106,7 +106,7 @@ class TestActionOutputsWiring(unittest.TestCase):
         handle = tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False)
         handle.close()
         self.addCleanup(os.unlink, handle.name)
-        write_github_output([], ReportConfig(github_output_path=handle.name))
+        write_github_output([], ScanStats(), ReportConfig(github_output_path=handle.name))
         with open(handle.name, 'r', encoding='utf-8') as output_file:
             written = {line.split('=', 1)[0]
                        for line in output_file.read().splitlines() if line}
@@ -170,18 +170,18 @@ class TestScanStepShellBehavior(unittest.TestCase):
         self.assertEqual(argv[:2], ['-m', 'repo_size_guardian'])
         flags = argv[2:]
         self.assertEqual(flags, [
-            '--policy-path', '.github/p.yml',
-            '--fail-on', 'any',
-            '--scan-mode', 'diff',
-            '--dedupe-blobs', 'false',
-            '--annotate-pr', 'false',
-            '--max-annotations', '0',
-            '--max-text-size-kb', '500',
-            '--max-binary-size-kb', '100',
-            '--disallow-extensions', 'exe, dll',
-            '--upload-report', 'true',
-            '--base-ref', 'origin/main',
-            '--head-ref', 'HEAD',
+            '--policy-path=.github/p.yml',
+            '--fail-on=any',
+            '--scan-mode=diff',
+            '--dedupe-blobs=false',
+            '--annotate-pr=false',
+            '--max-annotations=0',
+            '--max-text-size-kb=500',
+            '--max-binary-size-kb=100',
+            '--disallow-extensions=exe, dll',
+            '--upload-report=true',
+            '--base-ref=origin/main',
+            '--head-ref=HEAD',
         ])
 
     def test_shell_metacharacters_in_an_input_are_not_executed(self):
@@ -190,14 +190,18 @@ class TestScanStepShellBehavior(unittest.TestCase):
         # pattern, so a fork PR can choose this value.
         hostile = 'a$(touch ' + os.path.join(self.tmpdir, 'pwned') + ');echo "x"`id`'
         argv = self.run_script(base_ref=hostile)
-        self.assertIn(hostile, argv)
+        self.assertIn('--base-ref=' + hostile, argv)
         self.assertFalse(os.path.exists(os.path.join(self.tmpdir, 'pwned')),
                          "input value was executed by the shell")
 
     def test_whitespace_in_an_input_stays_one_argument(self):
         argv = self.run_script(policy_path='my policy/a b.yml')
         self.assertEqual(argv, ['-m', 'repo_size_guardian',
-                                '--policy-path', 'my policy/a b.yml'])
+                                '--policy-path=my policy/a b.yml'])
+
+    def test_value_that_starts_with_a_dash_is_not_an_option(self):
+        argv = self.run_script(disallow_extensions='-exe')[2:]
+        self.assertEqual(_build_arg_parser().parse_args(argv).disallow_extensions, ['-exe'])
 
     def test_script_runs_from_the_consumer_workspace(self):
         # The action must scan ${GITHUB_WORKSPACE}, not its own checkout.
