@@ -26,22 +26,19 @@ Commits scanned: 3  |  File changes: 3
 
 | Count | Meaning |
 |---|---|
-| Commits scanned | Commits in the head that are not in the base, including commits that change no files. |
+| Commits scanned | Commits in the head that are not in the base. |
 | File changes | Files added, changed or deleted in those commits, counted once per commit. |
 
 `Commits scanned` should match the number of commits in the pull request.
-A much smaller number means the wrong range was scanned: check
-`fetch-depth: 0` and the [trigger](workflow.md#triggers).
+If it doesn't, check any `base_ref` or `head_ref` that your workflow sets; see
+[Choosing the commits](workflow.md#choosing-the-commits).
 
-In `diff` mode the line reads `Commits: 3  |  File changes in the final diff: 2`,
-since the commits aren't scanned one by one.
-
-The job summary gives the same numbers in a sentence.
+In `diff` mode the line reads `Commits: 3  |  File changes in the final diff: 2`.
 
 ## Job log
 
-One line per violating file (see [above](#where-results-appear) for when a
-path can appear twice):
+One line per violating version of a file, so the same path can appear more
+than once:
 
 ```
   WARN   7dfd83b  big.log  (58.6 KB)  Logs belong in the artifact store (over 50 KB)  [rule: big-log]
@@ -66,15 +63,15 @@ says so:
 
 ## Job summary
 
-The summary shows the status, a table of violating files (severity, file,
-size, commit, reason, rules) and, if the check fails, what it takes to pass.
-The table stops at 100 rows; the job log lists everything. In `diff` mode
-there is no commit column.
+The summary shows the status, the [scan counts](#scan-counts), a table of
+violating files (severity, file, size, commit, reason, rules; no commit in
+`diff` mode) and, if the check fails, what it takes to pass. The table stops
+at 100 rows; the job log lists everything.
 
 ## Annotations
 
 Each violating file becomes an `error` or `warning` annotation, listing
-every rule it matched and the file's size, with no line number.
+every rule it matched and the file's size.
 
 - The action adds up to `max_annotations` (default 10) annotations, then one
   notice saying how many more results there are. The job log lists them all.
@@ -124,15 +121,10 @@ made from.
 | `2` | Configuration error in the policy file, the inputs, the workflow or the checkout. No violations are reported. | Usually the repository's maintainers; see [Error messages](#error-messages) |
 | `3` | Internal error: a bug in the action. | The action's maintainers |
 
-A run that exits with 2 or 3 reports no violations. The policy file and the
-inputs are checked before anything is scanned, so a broken setup fails right
-away.
-
 ## Error messages
 
 A configuration error prints `repo-size-guardian: error:` followed by one of
-these messages, and adds it as an error annotation and a job summary. Unless
-the pull request's author has to act, it also says to ask a maintainer.
+these messages, and adds it as an error annotation and a job summary.
 
 | Message | Cause | Fix |
 |---|---|---|
@@ -145,7 +137,7 @@ the pull request's author has to act, it also says to ask a maintainer.
 | `The base commit, …, isn't in this checkout.` | The checkout has neither the base branch nor the commit it was at. | Fetch the base branch before this action. |
 | `` `base_ref` is set to …, which isn't in this checkout. `` | `base_ref` (or `head_ref`) is wrong, or wasn't fetched. | Check the value. |
 | `… and … have no commit in common.` | The history of the base branch was rewritten. | The author rebases the pull request onto it. |
-| `Policy file … contains invalid YAML` | The policy file isn't valid YAML. An unquoted `size` value or glob gets an added hint to quote it. | Fix the syntax. |
+| `Policy file … contains invalid YAML` | The policy file isn't valid YAML, e.g. because a `size` value or a glob isn't in quotes. | Fix the syntax. |
 | `Policy file … is invalid` | The policy breaks a [validation](policy.md#validation) rule. | Fix the key the message names. |
 | `Policy file … isn't valid UTF-8` | The policy file is saved in another encoding. | Save it as UTF-8. |
 | `Could not read policy file` | The file at `policy_path` can't be read. | Check its permissions. |
@@ -162,11 +154,10 @@ The comment action has its own messages, shown on its own workflow run:
 
 ## Internal errors
 
-A crash inside the action prints a Python traceback, a line starting with
-`repo-size-guardian v<version>: internal error`, and exits 3. This is a bug
-in repo-size-guardian, not a problem with the pull request or with the
-repository's setup; an annotation and a job summary say so too. Please
-[open an issue](https://github.com/technic960183/repo-size-guardian/issues)
+A crash inside the action prints a Python traceback and a line starting with
+`repo-size-guardian v<version>: internal error`, and exits 3. This is a bug in
+the action, not a problem with the pull request or the repository's setup.
+Please [open an issue](https://github.com/technic960183/repo-size-guardian/issues)
 with the traceback and the version.
 
 ## Warnings

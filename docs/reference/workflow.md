@@ -30,9 +30,8 @@ stops the run with [exit code 2](results.md#exit-codes).
 A [policy file](policy.md) and `disallow_extensions`/`max_text_size_kb`/
 `max_binary_size_kb` can't be combined. If a policy file exists at
 `policy_path` and any of the three is also set, the run stops with a
-configuration error. Remove one or the other. The
-[policy guide](../policy-guide.md#1-move-from-the-inputs) shows the inputs
-written as rules.
+configuration error. The [policy guide](../policy-guide.md#1-move-from-the-inputs)
+shows the inputs written as rules.
 
 ## Outputs
 
@@ -85,8 +84,7 @@ has its file. Without it, everything but the comment still works.
 | The workflow that comments | `on: workflow_run` with that name, the permissions `actions: read`, `contents: read` and `pull-requests: write`, and `technic960183/repo-size-guardian/comment` as a step. |
 
 - Use the same version of both actions. Otherwise the comment may say
-  `no results`, because the comment action can't read a report in a format
-  it doesn't know.
+  `no results`.
 - The second workflow runs only once it's on the default branch, and always
   in the default branch's version.
 - It isn't listed among the pull request's checks. The first workflow alone
