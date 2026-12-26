@@ -98,7 +98,7 @@ case-sensitive.
 | `[!abc]` | One character not in the set. |
 | `dir/` | Everything in the folder `dir`, but not a file named `dir`. |
 | `/pattern` | `pattern`, from the repository root only. |
-| `!pattern` | Nothing. Excludes paths that an earlier pattern in the same list matched. |
+| `!pattern` | Nothing. Excludes paths that an earlier pattern in the same list matched. For a folder, use `!dir/**`. |
 | `#comment` | Nothing. The pattern is a comment. |
 | `\#`, `\!`, `\*` | The character itself. |
 
@@ -125,8 +125,8 @@ case-sensitive.
   `archive.tar.gz` has the extension `gz`.
 - Matching is case-insensitive, and a leading `.` is optional: `ipynb`,
   `.ipynb` and `IPYNB` are the same.
-- Files with no `.` in the name, and dotfiles such as `.gitignore`, have no
-  extension.
+- Files with no `.` in the name, or only one at the start, such as
+  `.gitignore`, have no extension.
 - To match a multi-part extension, use a glob such as `*.tar.gz`.
 
 ## MIME types
@@ -172,7 +172,7 @@ The whole file is checked before scanning. Any of these stops the run with
 - An unknown key, at any level.
 - A value of the wrong type, e.g. a string where a list is expected.
 - A rule's `match` missing, or with no condition set.
-- An empty list, such as `globs: []`.
+- An empty list in `match`, such as `globs: []`.
 - A `size` value that isn't one operator, number and unit in a quoted
   string, e.g. `` `rules[2].match.size` must be one condition such as
   ">500KB" or "<=6MB", got '500' ``.

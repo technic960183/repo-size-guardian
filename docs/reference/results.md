@@ -13,8 +13,8 @@ Where a run's results appear, how to read them, and what its errors mean.
 | [Step outputs](workflow.md#outputs) | `violating_file_count`, `violation_count` and `summary`. | None |
 
 A file can match more than one rule; it still appears once, at its highest
-severity, listing every rule it matched. The same path can appear twice if a
-pull request replaces one violating version of a file with another.
+severity, with the reason from every rule it matched. The same path can appear
+twice if a pull request replaces one violating version of a file with another.
 
 ## Scan counts
 
@@ -70,8 +70,8 @@ at 100 rows; the job log lists everything.
 
 ## Annotations
 
-Each violating file becomes an `error` or `warning` annotation, listing
-every rule it matched and the file's size.
+Each violating file becomes an `error` or `warning` annotation, with the
+reason from every rule it matched and the file's size.
 
 - The action adds up to `max_annotations` (default 10) annotations, then one
   notice saying how many more results there are. The job log lists them all.
@@ -89,7 +89,7 @@ pull request changes the policy or the workflow.
 
 | Title | Meaning |
 |---|---|
-| ❌ … files not allowed | The violations fail the job. With `fail_on: any`, files with only warnings fail it too. |
+| ❌ … files not allowed | The violations fail the job. With `fail_on: any`, files with only warnings fail it too, as ❌ … files with warnings. |
 | ⚠️ … files with warnings | There are violations, but they don't fail the job. |
 | ✅ … no problems found | The latest run found no violations. |
 | ⚠️ … nothing was checked | There are no rules: the policy file is empty or missing, and no limits are set in the workflow. |

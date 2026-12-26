@@ -166,7 +166,7 @@ rules:
 ```
 
 The two sections only keep this example tidy. In your own policy, rules can go
-in any order, as long as each `stop` comes before the rules it should skip.
+in any order: a `stop` skips the rules below it, and only those.
 
 ## Next
 
