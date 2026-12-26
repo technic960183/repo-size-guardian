@@ -24,7 +24,8 @@ against real temporary repositories; see `tests/test_base.py`.
 
 On GitHub, the commits to compare come from the `pull_request` event, and the
 runner provides the files for the job summary and the step outputs. Locally,
-supply both yourself.
+pass `--base-ref`, and set the two file variables if you want to see those
+outputs.
 
 This creates a throwaway repository with a pull request that adds an
 oversized file, then scans it:

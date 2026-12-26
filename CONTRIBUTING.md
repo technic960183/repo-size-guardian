@@ -19,7 +19,7 @@ If the action stopped with an error, the
 Code 2 is a configuration problem, and the message says what to fix. Code 3
 is always a bug: please include the full traceback.
 
-## Changing the code
+## Making a change
 
 - Python 3.8 is the minimum supported version. Don't use newer syntax, and
   don't change `python_requires`.
@@ -27,6 +27,7 @@ is always a bug: please include the full traceback.
 - Don't weaken or delete a test to make a change pass. If its expectation
   really has to change, explain why in the pull request.
 - Keep a pull request to one change.
+- Before you edit the docs, read [docs/WRITING.md](docs/WRITING.md).
 
 ## Formatting
 

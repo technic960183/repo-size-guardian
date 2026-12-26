@@ -6,6 +6,8 @@ step, a few rules at a time.
 
 ## 1. Move from the inputs
 
+Create `.github/repo-size-guardian.yml`:
+
 ```yaml
 rules:
   - id: max_text_size_kb
@@ -18,6 +20,9 @@ These are the limits the `max_text_size_kb: 1000` and
 `max_binary_size_kb: 200` inputs set, written out as rules. Remove the
 inputs from the workflow: a policy file and the inputs can't be used
 together.
+
+You can try a policy in a pull request before you merge it: the check uses
+that pull request's version.
 
 A `size` condition is one quoted string: an operator (`>`, `>=`, `<`,
 `<=`), a number, and a unit (`B`, `KB`, `MB`, `GB`).
@@ -58,7 +63,7 @@ Add below `allow-baseline`:
     action: stop
 ```
 
-Nothing under `vendor/`, and no file named `*.min.js`, reaches the rules
+Nothing under `vendor/`, and no file ending in `.min.js`, reaches the rules
 below. See [Globs](reference/policy.md#globs) for the full pattern syntax.
 
 ## 5. Warn instead of blocking
@@ -77,8 +82,8 @@ Add below `skip-vendor`:
 
 `action: warn` reports a file without failing the check, unless the
 workflow sets `fail_on: any`. A `warn` or `error` rule doesn't end checking,
-so a big CSV would also fail `max_text_size_kb`. `csv-handled` stops every
-CSV right after `large-csv`, so a CSV is only ever warned about.
+so a big CSV would also fail `max_text_size_kb`. `csv-handled` ends checking
+for every CSV under `data/`, so those files only ever get a warning.
 
 `description` replaces the default reason, `Matches the rule 'large-csv'`,
 in every report. Use it to tell the author where such a file belongs in your
@@ -100,10 +105,11 @@ of a file that only the history keeps. A 300 KB log is under the 1000 KB text
 limit, so on its own it passes. If a later commit deletes it or shrinks it to
 1 KB, nobody needs the 300 KB version anymore, and the rule warns about it.
 
-`transient_version` matches a version of a file that exists at neither end of
-the pull request. `transient` is narrower: it matches only files that the pull
-request itself adds and then deletes. Always pair `transient_version` with a `size`
-condition: on its own it matches every intermediate edit.
+`transient_version` matches a version of a file that is neither in the commit
+the pull request branched from nor in its last commit. `transient` is
+narrower: it matches only files that the pull request itself adds and then
+deletes. Always pair `transient_version` with a `size` condition: on its own
+it matches every intermediate edit.
 
 Both need `scan_mode: history`, the default. In `diff` mode only the final
 result is scanned, so there is nothing for them to match.

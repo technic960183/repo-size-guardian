@@ -12,8 +12,8 @@ Where a run's results appear, how to read them, and what its errors mean.
 | [Pull request comment](#pull-request-comment) | A table of violating files. Comes from a [second workflow](workflow.md#pull-request-comment). | First 20 files |
 | [Step outputs](workflow.md#outputs) | `violating_file_count`, `violation_count` and `summary`. | None |
 
-A file can hit more than one rule; it still appears once, at its highest
-severity, listing every rule it hit. The same path can appear twice if a
+A file can match more than one rule; it still appears once, at its highest
+severity, listing every rule it matched. The same path can appear twice if a
 pull request replaces one violating version of a file with another.
 
 ## Scan counts
@@ -48,14 +48,15 @@ path can appear twice):
   ERROR  7dfd83b  notebook.ipynb  (3 B)  Matches the rule 'no-notebooks'  [rule: no-notebooks]
 ```
 
-The fields are severity, the commit that introduced this version of the
-file, path, [size](policy.md#sizes), the violation message(s) (joined by
-`; ` when a file hit more than one rule), and the rule(s) that matched —
-`[rule: name]`, or `[rules: name, name]` for several. See
-[How rules are applied](policy.md#how-rules-are-applied) for why a file can
-hit more than one rule. In `diff` mode, the commit is the head commit.
+Each line shows the severity, the commit that added this version of the file,
+the path, the [size](policy.md#sizes), the reason, and the rule. In `diff`
+mode, the commit is the head commit.
 
-If a later commit deletes or changes this version of the file, the message
+If a file matches [several rules](policy.md#how-rules-are-applied), the
+reasons are separated by `; ` and the rules are listed as
+`[rules: name, name]`.
+
+If a later commit deletes or changes this version of the file, the reason
 says so:
 
 | Note | Meaning |
@@ -73,7 +74,7 @@ there is no commit column.
 ## Annotations
 
 Each violating file becomes an `error` or `warning` annotation, listing
-every rule it hit and the file's size, with no line number.
+every rule it matched and the file's size, with no line number.
 
 - The action adds up to `max_annotations` (default 10) annotations, then one
   notice saying how many more results there are. The job log lists them all.
@@ -120,7 +121,7 @@ made from.
 |---|---|---|
 | `0` | Scan completed; nothing fails the job. | — |
 | `1` | Scan completed; a violation fails the job under `fail_on`. | The pull request's author |
-| `2` | Configuration error: the policy file, the inputs, a policy file combined with quick-start inputs, or the workflow/checkout. No violations are reported. | Usually the repository's maintainers; see [Error messages](#error-messages) |
+| `2` | Configuration error in the policy file, the inputs, the workflow or the checkout. No violations are reported. | Usually the repository's maintainers; see [Error messages](#error-messages) |
 | `3` | Internal error: a bug in the action. | The action's maintainers |
 
 A run that exits with 2 or 3 reports no violations. The policy file and the

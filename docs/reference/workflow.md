@@ -45,12 +45,7 @@ written as rules.
 ## Triggers
 
 The action runs on `pull_request` events. On an event without a pull request,
-such as `push`, it stops with exit code 2 unless `base_ref` and `head_ref`
-are set.
-
-Pull requests from first-time contributors run only after a maintainer
-approves the workflow run. This is a GitHub Actions setting that applies to
-every action.
+such as `push`, it stops with exit code 2 unless `base_ref` is set.
 
 ## Scan modes
 
