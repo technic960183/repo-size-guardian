@@ -1,6 +1,6 @@
-# Output reference
+# Results reference
 
-What the action reports, and what its errors mean.
+Where a run's results appear, how to read them, and what its errors mean.
 
 ## Where results appear
 
@@ -96,7 +96,7 @@ pull request changes the policy or the workflow.
 | ✅ … no problems found | The latest run found no violations. |
 | ⚠️ … nothing was checked | There are no rules: the policy file is empty or missing, and no limits are set in the workflow. |
 | ⚠️ … results not verified | No violations were reported, but the pull request changes the workflow that runs the check. |
-| ⚠️ … no results | The scan stopped before finishing, e.g. on a configuration error, or its report wasn't uploaded. |
+| ⚠️ … no results | The scan stopped before finishing, e.g. on a configuration error, or its report wasn't uploaded or couldn't be read. |
 
 The table lists each path once, errors first, then largest first. The size
 is that of the path's largest violating version. If the check fails, the

@@ -48,7 +48,7 @@ python -m repo_size_guardian --base-ref main --head-ref pr --max-text-size-kb 1
 ```
 
 It prints the report and an annotation, and exits with code 1 (see
-[Exit codes](reference/output.md#exit-codes)):
+[Exit codes](reference/results.md#exit-codes)):
 
 ```
 Repo Size Guardian scan report

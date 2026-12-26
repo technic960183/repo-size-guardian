@@ -9,13 +9,13 @@ step, a few rules at a time.
 ```yaml
 rules:
   - id: max_text_size_kb
-    match: { binary: false, size: ">500KB" }
+    match: { binary: false, size: ">1000KB" }
   - id: max_binary_size_kb
-    match: { binary: true, size: ">100KB" }
+    match: { binary: true, size: ">200KB" }
 ```
 
-These are the limits the `max_text_size_kb: 500` and
-`max_binary_size_kb: 100` inputs set, written out as rules. Remove the
+These are the limits the `max_text_size_kb: 1000` and
+`max_binary_size_kb: 200` inputs set, written out as rules. Remove the
 inputs from the workflow: a policy file and the inputs can't be used
 together.
 
@@ -96,7 +96,7 @@ Add to the end of the list:
 
 The rules above already check every commit, so a file over their limits fails
 even if a later commit deletes it. This rule adds a lower limit for versions
-of a file that only the history keeps. A 300 KB log is under the 500 KB text
+of a file that only the history keeps. A 300 KB log is under the 1000 KB text
 limit, so on its own it passes. If a later commit deletes it or shrinks it to
 1 KB, nobody needs the 300 KB version anymore, and the rule warns about it.
 
@@ -130,10 +130,10 @@ rules:
     action: stop
 
   - id: max_text_size_kb
-    match: { binary: false, size: ">500KB" }
+    match: { binary: false, size: ">1000KB" }
 
   - id: max_binary_size_kb
-    match: { binary: true, size: ">100KB" }
+    match: { binary: true, size: ">200KB" }
 
   - id: no-executables
     match: { extensions: [exe, dll, zip] }

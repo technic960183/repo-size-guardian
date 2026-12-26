@@ -15,7 +15,7 @@ All inputs are optional. An input set to an empty string uses its default.
 | `fail_on` | `error` | Which violations fail the job. `error`: only errors fail it. `any`: any violation fails it. |
 | `scan_mode` | `history` | `history` or `diff`. See [Scan modes](#scan-modes). |
 | `dedupe_blobs` | `true` | Report each file content once per path, at the earliest commit that added it. `false` reports every commit that adds it. |
-| `annotate_pr` | `true` | Add an [annotation](output.md#annotations) for each violating file. |
+| `annotate_pr` | `true` | Add an [annotation](results.md#annotations) for each violating file. |
 | `max_annotations` | `10` | Maximum number of annotations. `0` means no limit. |
 | `upload_report` | `true` | Upload the results as an artifact, for the [pull request comment](#pull-request-comment). |
 | `base_ref` | from the `pull_request` event | Commit or ref to compare from. See [Choosing the commits](#choosing-the-commits). |
@@ -23,7 +23,7 @@ All inputs are optional. An input set to an empty string uses its default.
 
 Sizes are in KB, where 1 KB = 1024 bytes. Numbers must be 0 or greater.
 Booleans accept `true`/`false`, `yes`/`no` and `1`/`0`. An invalid value
-stops the run with [exit code 2](output.md#exit-codes).
+stops the run with [exit code 2](results.md#exit-codes).
 
 ## Policy file or inputs
 
@@ -81,15 +81,17 @@ to the base.
 
 A pull request from a fork runs with a read-only token, so the action can't
 comment on it directly. The comment comes from a second workflow, which runs
-after the first one finishes. The
-[quick start](../quick-start.md#1-add-the-workflows) has both files. Without
-the second one, everything but the comment still works.
+after the first one finishes. [Finish the setup](../setup.md#1-add-the-pull-request-comment)
+has its file. Without it, everything but the comment still works.
 
 | Part | Needs |
 |---|---|
 | The workflow that scans | A `name`. |
 | The workflow that comments | `on: workflow_run` with that name, the permissions `actions: read`, `contents: read` and `pull-requests: write`, and `technic960183/repo-size-guardian/comment` as a step. |
 
+- Use the same version of both actions. Otherwise the comment may say
+  `no results`, because the comment action can't read a report in a format
+  it doesn't know.
 - The second workflow runs only once it's on the default branch, and always
   in the default branch's version.
 - It isn't listed among the pull request's checks. The first workflow alone
@@ -106,7 +108,7 @@ the second one, everything but the comment still works.
 The comment action has one input, `github_token`, which defaults to the
 workflow's own token.
 
-[Output](output.md#pull-request-comment) describes what the comment says.
+[Results](results.md#pull-request-comment) describes what the comment says.
 
 ## Requirements
 

@@ -52,7 +52,7 @@ introduces.
 
 A file version with at least one violation becomes one row in the report,
 listing every rule it matched, at the highest severity among them (`error`
-above `warn`). See the [output reference](output.md) for the report format.
+above `warn`). See the [results reference](results.md) for the report format.
 
 ## Sizes
 
@@ -169,13 +169,13 @@ rule that requires `true` matches nothing. The run prints a warning if the
 policy has such a rule.
 
 Whether or not a rule uses these keys, the report
-[says so](output.md#job-log) when a later commit deletes or changes a file it
+[says so](results.md#job-log) when a later commit deletes or changes a file it
 lists.
 
 ## Validation
 
 The whole file is checked before scanning. Any of these stops the run with
-[exit code 2](output.md#exit-codes) and a message naming the problem:
+[exit code 2](results.md#exit-codes) and a message naming the problem:
 
 - Invalid YAML, or a top level that isn't a mapping.
 - An unknown key, at any level, e.g. `Unknown key 'thresholds' in the top

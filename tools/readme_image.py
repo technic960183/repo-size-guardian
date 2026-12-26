@@ -3,8 +3,8 @@ Draw the README's example comment, in GitHub's light and dark colors.
 
 Scans a small demo repository, renders the comment with the real
 `comment.format_comment`, and saves it as `comment-light.png` and
-`comment-dark.png`. To change what the image shows, edit `POLICY` and
-`COMMITS`. The images live on the `resource` branch, under `images/`.
+`comment-dark.png`. To change what the image shows, edit `POLICY`,
+which the README shows too, and `COMMITS`. The images live on the `resource` branch, under `images/`.
 
 Usage, with this repository installed (`pip install -e .`):
 
@@ -30,6 +30,9 @@ from repo_size_guardian.report_file import REPORT_FILE_ENV, parse_report
 
 POLICY = """\
 rules:
+  - id: allowed
+    match: { globs: ["vendor/**", "docs/intro.mp4"] }
+    action: stop    # skip the rules below for these files
   - id: videos
     description: Videos belong on the project website
     match: { extensions: [mp4, mov], size: ">1MB" }
@@ -39,7 +42,7 @@ rules:
   - id: notebook-output
     description: Clear the notebook's output before committing
     match: { extensions: [ipynb], size: ">500KB" }
-    action: warn
+    action: warn    # report the file, but don't fail the check
 """
 
 #: The demo pull request: one `{path: size in bytes}` per commit, where None

@@ -15,7 +15,7 @@ with:
 - What you expected, and what happened.
 
 If the action stopped with an error, the
-[exit code](docs/reference/output.md#exit-codes) in the log tells you why.
+[exit code](docs/reference/results.md#exit-codes) in the log tells you why.
 Code 2 is a configuration problem, and the message says what to fix. Code 3
 is always a bug: please include the full traceback.
 
