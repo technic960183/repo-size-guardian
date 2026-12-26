@@ -5,4 +5,4 @@ A GitHub action to prevent large or unwanted files from entering a repository's
 Git history via Pull Requests.
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
