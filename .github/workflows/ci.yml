@@ -32,12 +32,12 @@ jobs:
         python-version: ['3.8', '3.11', '3.x']
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -67,7 +67,7 @@ jobs:
 
     - name: Upload coverage to Codecov
       if: matrix.python-version == '3.11'
-      uses: codecov/codecov-action@v5
+      uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         files: ./coverage.xml
@@ -105,7 +105,7 @@ jobs:
 
     steps:
     - name: Check out repo-size-guardian
-      uses: actions/checkout@v5
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
@@ -282,7 +282,7 @@ jobs:
     # the composite action's own "Setup Python" is a cache hit rather than a
     # second, different runtime.
     - name: Set up Python for the direct-CLI assertions
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
       with:
         python-version: '3.x'
 
@@ -631,13 +631,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
 
     # NOT '3.x' here, unlike the test matrix: this job is a formatting gate,
     # and the point of a gate is that it gives the same answer today and in
     # six months. '3.x' would silently move the interpreter under two
     # version-pinned, no-longer-actively-released formatters.
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.11'
 
