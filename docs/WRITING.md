@@ -53,6 +53,9 @@ page. Other pages link relatively.
 Images live on the orphan `resource` branch and are linked by raw URL:
 `https://raw.githubusercontent.com/technic960183/repo-size-guardian/resource/images/<file>`.
 
+`tools/readme_image.py` draws the README's example comment from the action's
+real output. Run it again when the comment changes.
+
 ## Changing this file
 
 Change this file when the readers or the pages change. When a page goes

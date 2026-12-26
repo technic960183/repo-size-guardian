@@ -652,7 +652,7 @@ jobs:
       run: pip install --quiet autopep8==2.3.2 pycodestyle==2.14.0 isort==5.13.2
 
     - name: Check formatting with autopep8
-      run: python -m autopep8 --diff --recursive --exit-code repo_size_guardian tests setup.py
+      run: python -m autopep8 --diff --recursive --exit-code repo_size_guardian tests tools setup.py
 
     - name: Check import order with isort
-      run: python -m isort --check-only --diff repo_size_guardian tests setup.py
+      run: python -m isort --check-only --diff repo_size_guardian tests tools setup.py

@@ -82,5 +82,6 @@ rm -rf /tmp/rsg-demo
 | `comment/action.yml` | The action that comments on a pull request |
 | `repo_size_guardian/` | The Python package behind both |
 | `tests/` | One test file per module |
+| `tools/readme_image.py` | Draws the README's image |
 | `docs/` | Documentation; read `docs/WRITING.md` before editing |
 | `.github/workflows/ci.yml` | Tests, formatting, and a self-test that runs the action |

@@ -36,6 +36,6 @@ in the same versions as CI, since other versions can format differently:
 ```bash
 pip install autopep8==2.3.2 pycodestyle==2.14.0 isort==5.13.2
 
-python -m isort repo_size_guardian tests setup.py
-python -m autopep8 --in-place --recursive repo_size_guardian tests setup.py
+python -m isort repo_size_guardian tests tools setup.py
+python -m autopep8 --in-place --recursive repo_size_guardian tests tools setup.py
 ```
