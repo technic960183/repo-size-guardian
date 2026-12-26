@@ -11,6 +11,7 @@ setup(
     name="repo-size-guardian",
     version="1.0.0",
     author="Yuan-Ming Hsu",
+    url="https://github.com/technic960183/repo-size-guardian",
     license="MIT",
     description=(
         "Blocks large or disallowed files from entering your repo's Git "
@@ -20,7 +21,7 @@ setup(
     long_description_content_type="text/markdown",
     packages=find_packages(),
     python_requires=">=3.8",
-    install_requires=["PyYAML>=5.1", "pathspec>=0.10"],
+    install_requires=["PyYAML>=5.1", "pathspec>=0.10.2"],
     entry_points={
         "console_scripts": [
             "repo-size-guardian=repo_size_guardian.main:main",
