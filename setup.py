@@ -9,8 +9,10 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="repo-size-guardian",
-    version="0.1.0",
+    version="1.0.0",
     author="Yuan-Ming Hsu",
+    url="https://github.com/technic960183/repo-size-guardian",
+    license="MIT",
     description=(
         "Blocks large or disallowed files from entering your repo's Git "
         "history via PRs, not just the final diff."
@@ -19,16 +21,15 @@ setup(
     long_description_content_type="text/markdown",
     packages=find_packages(),
     python_requires=">=3.8",
-    install_requires=["PyYAML>=5.1", "pathspec>=0.10"],
+    install_requires=["PyYAML>=5.1", "pathspec>=0.10.2"],
     entry_points={
         "console_scripts": [
             "repo-size-guardian=repo_size_guardian.main:main",
         ],
     },
     classifiers=[
-        "Development Status :: 4 - Beta",
+        "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
-        "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
         "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3.8",

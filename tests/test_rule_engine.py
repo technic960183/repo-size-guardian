@@ -976,7 +976,7 @@ class TestLoadPolicy(unittest.TestCase):
         # A directory is not a policy file; load_policy treats it the same
         # as "does not exist" rather than raising, since it is not a
         # readable YAML mapping and this keeps the "optional file" contract
-        # simple. (Documented deviation -- see final report.)
+        # simple.
         policy, found = load_policy(self.tmp_dir)
         self.assertTrue(policy.is_empty())
         self.assertFalse(found)

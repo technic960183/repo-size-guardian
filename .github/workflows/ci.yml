@@ -74,8 +74,6 @@ jobs:
         # A transient Codecov outage or a not-yet-configured CODECOV_TOKEN
         # secret must not fail a CI run whose actual tests all passed --
         # coverage reporting is informational, not a correctness gate.
-        # (Previously `true`: that made this job's pass/fail depend on a
-        # third-party upload having nothing to do with the code under test.)
         fail_ci_if_error: false
 
     - name: Test CLI no-op
@@ -85,12 +83,9 @@ jobs:
   # End-to-end self-test: actually runs the packaged action, via
   # `uses: ./.rsg-action`, against synthetic PRs with known, deliberately-
   # crafted violations, and asserts on its real exit code and its real
-  # `outputs.*` -- not just that it ran without crashing (the previous
-  # placeholder's only check).
-  #
-  # Nothing in this project has ever executed inside a real GitHub Actions
-  # runner before this job exists. The single most important thing it
-  # proves is in "critical: outputs survive a failing step" below.
+  # `outputs.*` -- not just that it ran without crashing. The single most
+  # important thing it proves is in "critical: outputs survive a failing
+  # step" below.
   self-test:
     runs-on: ubuntu-latest
     needs: test
@@ -119,12 +114,10 @@ jobs:
     #      built from (tests/fixtures/), and
     #   2. the action's own source, as a tar of the tree at HEAD.
     #
-    # (2) is what the first run of this job got wrong: it ran `uses: ./`
-    # against a workspace whose `action.yml` the fixture builder had just
-    # deleted, and every scenario died with "Can't find 'action.yml' ...
-    # under '/home/runner/work/...'". `git archive HEAD` rather than a `cp`
-    # is deliberate -- it captures exactly the tracked tree a consumer of
-    # this action would get, and nothing else.
+    # Without (2), every scenario would die with "Can't find 'action.yml'",
+    # because the fixture builder deletes it. `git archive HEAD` rather than
+    # a `cp` is deliberate -- it captures exactly the tracked tree a consumer
+    # of this action would get, and nothing else.
     - name: Stage the action source and fixture inputs outside the working tree
       run: |
         set -euo pipefail

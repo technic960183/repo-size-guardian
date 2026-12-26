@@ -1,7 +1,7 @@
 # Development
 
-How to set up, test and run repo-size-guardian. You need Git and Python 3.8
-or higher.
+How to set up, test, run and release repo-size-guardian. You need Git and
+Python 3.8 or higher.
 
 ## Set up
 
@@ -74,6 +74,22 @@ Clean up:
 unset GITHUB_STEP_SUMMARY GITHUB_OUTPUT
 rm -rf /tmp/rsg-demo
 ```
+
+## Release a version
+
+1. In a pull request, set the new version in `setup.py` and
+   `repo_size_guardian/__init__.py`. A change that would break an existing
+   workflow or policy needs a new major version.
+2. Once it's merged, create a GitHub release from `main`, with a new tag such
+   as `v1.2.3`.
+3. Move the major version's tag to it, so that workflows using `@v1` get the
+   release:
+
+   ```bash
+   git fetch origin tag v1.2.3
+   git tag -f v1 v1.2.3
+   git push -f origin v1
+   ```
 
 ## Project structure
 
