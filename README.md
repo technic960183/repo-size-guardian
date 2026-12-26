@@ -71,6 +71,8 @@ final diff alone would never see.
   shrinks it
 - Results in the job summary and as annotations on the pull request
 - Needs no token or extra permissions
+- Optionally lists the files in a comment on the pull request, including one
+  from a fork
 
 **[Quick start →](https://github.com/technic960183/repo-size-guardian/blob/main/docs/quick-start.md)**
 · [Policy guide](https://github.com/technic960183/repo-size-guardian/blob/main/docs/policy-guide.md)

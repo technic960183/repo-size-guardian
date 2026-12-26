@@ -77,6 +77,48 @@ A failing check doesn't stop a merge on its own. To block pull requests that
 fail it, make `repo-size-guardian` a required status check in a
 [branch protection rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule#creating-a-branch-protection-rule).
 
+## 6. Comment on the pull request (optional)
+
+Warnings don't fail the check, so they're easy to miss. To list every
+reported file in a comment on the pull request, first name the workflow from
+step 1 and let it upload its report:
+
+```yaml
+name: Repo Size Guardian
+on: pull_request
+```
+
+```yaml
+      - uses: technic960183/repo-size-guardian@v1
+        with:
+          upload_report: true
+```
+
+Then create `.github/workflows/repo-size-guardian-comment.yml`:
+
+```yaml
+name: Repo Size Guardian comment
+on:
+  workflow_run:
+    workflows: [Repo Size Guardian]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: technic960183/repo-size-guardian/comment@v1
+```
+
+Comments start once this second file is on your default branch. The pull
+request that adds it gets none; its results are in the job summary. See
+[Pull request comment](reference/workflow.md#pull-request-comment).
+
 ## Next
 
 - [Policy guide](policy-guide.md): write a policy that fits your repository.

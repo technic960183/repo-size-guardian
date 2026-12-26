@@ -9,6 +9,7 @@ What the action reports, and what its errors mean.
 | [Job log](#job-log) | Every violating file, plus the scan counts. | None |
 | [Job summary](#job-summary) | A table of violating files, with hints on how to fix them. | First 100 files |
 | [Annotations](#annotations) | One per violating file, attached to it. | `max_annotations`, and GitHub's own cap |
+| [Pull request comment](#pull-request-comment) | A table of violating files, if you [set it up](workflow.md#pull-request-comment). | First 20 files |
 | [Step outputs](workflow.md#outputs) | `violating_file_count`, `violation_count` and `summary`. | None |
 
 A file can hit more than one rule; it still appears once, at its highest
@@ -69,6 +70,33 @@ every rule it hit, with no line number.
   the pull request's final diff. A file added and deleted within the pull
   request has its annotation on the Checks tab.
 
+## Pull request comment
+
+Each pull request gets at most one comment, updated after every run. A pull
+request without violations gets none, unless an earlier run left one.
+
+| Title | Meaning |
+|---|---|
+| ❌ … against the policy | The violations fail the job. |
+| ⚠️ … to check | There are violations, but they don't fail the job. |
+| ✅ … no violations | An earlier run found violations; the latest one didn't. |
+| ⚠️ … no results | The scan stopped before finishing, e.g. on a configuration error, or `upload_report` isn't set. |
+
+The table lists each path once, errors first, then largest first. The size
+is that of the path's largest violating version.
+
+Two notes can appear above the table:
+
+- **This pull request changes the policy.** The results follow the pull
+  request's version, so you can try out a policy before merging it.
+- **This pull request changes the workflow that runs this check.** The
+  results can't be verified, because the changed workflow could report
+  anything.
+
+The comment isn't updated while the pull request conflicts with its base
+branch, since GitHub doesn't run the check then. It names the commit it was
+made from.
+
 ## Exit codes
 
 | Code | Meaning | Whose to fix |
@@ -111,6 +139,13 @@ An input outside its allowed values, such as `fail_on: warning` or a size
 that isn't a number, stops the run before the scan with a `usage:` block and
 a line such as `error: argument --fail-on: invalid choice`. See
 [Inputs](workflow.md#inputs) for the allowed values.
+
+The comment action has its own messages, shown on its own workflow run:
+
+| Message | Fix |
+|---|---|
+| `this action only supports the 'workflow_run' event` | Use `on: workflow_run`. |
+| `GitHub answered 403 …`, `GitHub answered 404 …` | Give the workflow the permissions the message lists. |
 
 ## Internal errors
 

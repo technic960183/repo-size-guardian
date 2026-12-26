@@ -17,6 +17,7 @@ All inputs are optional. An input set to an empty string uses its default.
 | `dedupe_blobs` | `true` | Report each file content once per path, at the earliest commit that added it. `false` reports every commit that adds it. |
 | `annotate_pr` | `true` | Add an [annotation](output.md#annotations) for each violating file. |
 | `max_annotations` | `10` | Maximum number of annotations. `0` means no limit. |
+| `upload_report` | `false` | Upload the results as an artifact, for the [pull request comment](#pull-request-comment). |
 | `base_ref` | from the `pull_request` event | Commit or ref to compare from. See [Choosing the commits](#choosing-the-commits). |
 | `head_ref` | from the `pull_request` event | Commit or ref to compare to. |
 
@@ -75,6 +76,33 @@ to the base.
 |---|---|
 | Base | `base_ref` → `origin/$GITHUB_BASE_REF`, if the checkout has it → the event's `pull_request.base.sha` |
 | Head | `head_ref` → the event's `pull_request.head.sha` → `HEAD` |
+
+## Pull request comment
+
+A pull request from a fork runs with a read-only token, so the action can't
+comment on it directly. The comment comes from a second workflow, which runs
+after the first one finishes. The
+[quick start](../quick-start.md#6-comment-on-the-pull-request-optional) has
+both files.
+
+| Part | Needs |
+|---|---|
+| The workflow that scans | A `name`, and `upload_report: true` on the action. |
+| The workflow that comments | `on: workflow_run` with that name, the permissions `actions: read`, `contents: read` and `pull-requests: write`, and `technic960183/repo-size-guardian/comment` as a step. |
+
+- The second workflow runs only once it's on the default branch, and always
+  in the default branch's version.
+- It isn't listed among the pull request's checks. The first workflow alone
+  decides whether the check passes.
+- Don't build or test the pull request's code in the job that scans. Code
+  from the pull request could replace the report.
+- If your organization limits which events can run workflows, allow
+  `workflow_run`.
+
+The comment action has one input, `github_token`, which defaults to the
+workflow's own token.
+
+[Output](output.md#pull-request-comment) describes what the comment says.
 
 ## Requirements
 

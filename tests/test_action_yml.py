@@ -164,6 +164,7 @@ class TestScanStepShellBehavior(unittest.TestCase):
                                scan_mode='diff', dedupe_blobs='false',
                                annotate_pr='false', max_annotations='0',
                                max_text_size_kb='500', max_binary_size_kb='100',
+                               upload_report='true',
                                disallow_extensions='exe, dll',
                                base_ref='origin/main', head_ref='HEAD')
         self.assertEqual(argv[:2], ['-m', 'repo_size_guardian'])
@@ -178,6 +179,7 @@ class TestScanStepShellBehavior(unittest.TestCase):
             '--max-text-size-kb', '500',
             '--max-binary-size-kb', '100',
             '--disallow-extensions', 'exe, dll',
+            '--upload-report', 'true',
             '--base-ref', 'origin/main',
             '--head-ref', 'HEAD',
         ])

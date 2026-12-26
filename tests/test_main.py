@@ -26,6 +26,7 @@ from unittest import mock
 import yaml
 
 from repo_size_guardian import main as main_module
+from repo_size_guardian.report_file import REPORT_FILE_ENV, parse_report
 from tests.test_base import GitRepoTestBase, isolate_github_environment
 
 
@@ -297,6 +298,35 @@ class TestFailOnSeverity(GitRepoTestBase):
         ])
         self.assertEqual(exit_code, 1)
         self.assertIn('WARN', stdout)
+
+
+class TestUploadReport(GitRepoTestBase):
+    """`--upload-report` writes the comment action's report, pass or fail."""
+
+    def _scan(self, *argv):
+        self.helper.commit_file('README.md', 'hello', 'Base commit')
+        self.helper.create_branch('feature')
+        self.helper.commit_file('a.exe', 'x', 'Add an exe')
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'report.json')
+            with mock.patch.dict(os.environ, {REPORT_FILE_ENV: path}):
+                exit_code, _stdout, _stderr = run_cli([
+                    '--base-ref', 'main', '--head-ref', 'feature',
+                    '--disallow-extensions', 'exe', *argv])
+            if not os.path.exists(path):
+                return exit_code, None
+            with open(path, 'r', encoding='utf-8') as handle:
+                return exit_code, parse_report(handle.read())
+
+    def test_failing_scan_writes_the_report(self):
+        exit_code, report = self._scan('--upload-report', 'true')
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(report.failed)
+        self.assertEqual([item.path for item in report.files], ['a.exe'])
+        self.assertEqual(report.policy_path, '.github/repo-size-guardian.yml')
+
+    def test_off_by_default(self):
+        self.assertEqual(self._scan(), (1, None))
 
 
 class TestStopRule(GitRepoTestBase):

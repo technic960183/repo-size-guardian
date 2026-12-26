@@ -28,6 +28,7 @@ from .formatting import format_number
 from .git_utils import get_diff_files_between, get_merge_base, git_cat_file_exists, list_commits
 from .load_branch import enumerate_changed_blobs
 from .models import Blob
+from .report_file import build_report, write_report
 from .reporting import (
     ReportConfig,
     ScanStats,
@@ -156,6 +157,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         type=str,
         default="true",
         help="Add PR annotations for violations (true/false)"
+    )
+    parser.add_argument(
+        "--upload-report",
+        type=str,
+        default="false",
+        help="Write the report that the comment action reads (true/false); "
+             "the action uploads it as an artifact"
     )
     parser.add_argument(
         "--base-ref",
@@ -907,6 +915,7 @@ def run(args: argparse.Namespace) -> int:
     _validate_args(args)
     dedupe_blobs = _parse_bool(args.dedupe_blobs, '--dedupe-blobs')
     annotate_pr = _parse_bool(args.annotate_pr, '--annotate-pr')
+    upload_report = _parse_bool(args.upload_report, '--upload-report')
 
     rules, used_policy_file = _load_rules(args)
 
@@ -950,7 +959,13 @@ def run(args: argparse.Namespace) -> int:
     # would otherwise have their capture silently bypassed.
     report(entries, stats, report_config, stream=sys.stdout)
 
-    return EXIT_VIOLATIONS if has_failing_violations(entries, args.fail_on) else EXIT_OK
+    failed = has_failing_violations(entries, args.fail_on)
+    if upload_report:
+        pull_request = _read_event_pull_request(os.environ.get('GITHUB_EVENT_PATH')) or {}
+        write_report(build_report(entries, failed, args.policy_path, pull_request.get('number')),
+                     report_config.github_output_path)
+
+    return EXIT_VIOLATIONS if failed else EXIT_OK
 
 
 _ISSUE_TRACKER_URL = "https://github.com/technic960183/repo-size-guardian/issues"

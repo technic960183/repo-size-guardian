@@ -42,6 +42,10 @@ inputs:
       to that cap and always lists every violation.
     required: false
     default: '10'
+  upload_report:
+    description: 'Upload the report as an artifact for the comment action'
+    required: false
+    default: 'false'
   base_ref:
     description: 'Explicit base ref/SHA to diff from (overrides auto-detection)'
     required: false
@@ -89,8 +93,10 @@ runs:
         INPUT_DEDUPE_BLOBS: ${{ inputs.dedupe_blobs }}
         INPUT_ANNOTATE_PR: ${{ inputs.annotate_pr }}
         INPUT_MAX_ANNOTATIONS: ${{ inputs.max_annotations }}
+        INPUT_UPLOAD_REPORT: ${{ inputs.upload_report }}
         INPUT_BASE_REF: ${{ inputs.base_ref }}
         INPUT_HEAD_REF: ${{ inputs.head_ref }}
+        REPO_SIZE_GUARDIAN_REPORT_FILE: ${{ runner.temp }}/repo-size-guardian-report.json
         # Keep the *consumer's* working directory off sys.path: we run from
         # ${GITHUB_WORKSPACE}, and without this a repository that happens to
         # contain a `yaml.py`/`yaml/` or `repo_size_guardian/` entry would
@@ -122,6 +128,7 @@ runs:
         add_arg --max-text-size-kb "${INPUT_MAX_TEXT_SIZE_KB:-}"
         add_arg --max-binary-size-kb "${INPUT_MAX_BINARY_SIZE_KB:-}"
         add_arg --disallow-extensions "${INPUT_DISALLOW_EXTENSIONS:-}"
+        add_arg --upload-report "${INPUT_UPLOAD_REPORT:-}"
         add_arg --base-ref "${INPUT_BASE_REF:-}"
         add_arg --head-ref "${INPUT_HEAD_REF:-}"
 
@@ -129,6 +136,17 @@ runs:
         cd "${GITHUB_WORKSPACE}"
         # ${args[@]+...} keeps `set -u` happy if every input was empty.
         python -m repo_size_guardian ${args[@]+"${args[@]}"}
+
+    # The scan step sets `report_file` only when it wrote a report. It fails
+    # when there are violations, hence `!cancelled()`.
+    - name: Upload the report
+      if: ${{ !cancelled() && steps.scan.outputs.report_file }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: repo-size-guardian-report
+        path: ${{ steps.scan.outputs.report_file }}
+        retention-days: 7
+        overwrite: true
 
 branding:
   icon: 'shield'
