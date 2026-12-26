@@ -30,6 +30,7 @@ _FORMAT_VERSION = 1
 _MAX_PATH_LENGTH = 4096
 _MAX_REASONS = 20
 _MAX_REASON_LENGTH = 500
+_MAX_SIZE_BYTES = 2 ** 63
 
 
 class ReportFormatError(Exception):
@@ -193,10 +194,13 @@ def _parse_file(data: Any) -> ReportedFile:
     reasons = _get(data, 'reasons', list)
     if not all(isinstance(reason, str) for reason in reasons):
         raise ReportFormatError("'reasons' must be a list of strings")
+    size_bytes = _get(data, 'size_bytes', int, optional=True)
+    if size_bytes is not None and not 0 <= size_bytes <= _MAX_SIZE_BYTES:
+        raise ReportFormatError("'size_bytes' is out of range")
     return ReportedFile(
         path=_get(data, 'path', str)[:_MAX_PATH_LENGTH],
         severity=_get_choice(data, 'severity', ('error', 'warn')),
-        size_bytes=_get(data, 'size_bytes', int, optional=True),
+        size_bytes=size_bytes,
         reasons=[reason[:_MAX_REASON_LENGTH] for reason in reasons[:_MAX_REASONS]],
         later_change=_get_choice(data, 'later_change', LATER_CHANGE_NOTES, optional=True),
     )
@@ -224,14 +228,23 @@ def parse_report(text: str) -> ScanReport:
     files = [_parse_file(item) for item in _get(data, 'files', list)[:MAX_FILES]]
     file_count = max(_get(data, 'file_count', int), len(files))
     listed_errors = sum(item.severity == 'error' for item in files)
+    failed = _get(data, 'failed', bool)
+    missing_rules = _get_choice(data, 'missing_rules', MISSING_RULES_REASONS, optional=True)
+    if failed and not file_count or missing_rules and file_count:
+        raise ReportFormatError('the result contradicts the list of files')
+    policy_path = _get(data, 'policy_path', str)[:_MAX_PATH_LENGTH]
+    try:
+        policy_path.encode('utf-8')
+    except UnicodeEncodeError as exc:
+        raise ReportFormatError("'policy_path' is not valid text") from exc
     return ScanReport(
-        failed=_get(data, 'failed', bool),
+        failed=failed,
         fail_on=_get_choice(data, 'fail_on', ('error', 'any')),
         scan_mode=_get_choice(data, 'scan_mode', ('history', 'diff')),
         file_count=file_count,
         error_file_count=min(max(_get(data, 'error_file_count', int), listed_errors), file_count),
         files=files,
-        policy_path=_get(data, 'policy_path', str)[:_MAX_PATH_LENGTH],
-        missing_rules=_get_choice(data, 'missing_rules', MISSING_RULES_REASONS, optional=True),
+        policy_path=policy_path,
+        missing_rules=missing_rules,
         pull_request=_get(data, 'pull_request', int, optional=True),
     )

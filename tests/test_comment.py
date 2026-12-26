@@ -285,6 +285,24 @@ class TestFormatComment(unittest.TestCase):
         text = comment.format_comment(make_report([]), make_run(), changed_workflow=_WORKFLOW)
         self.assertIn('### ⚠️ Repo Size Guardian: results not verified\n', text)
 
+    def test_changed_workflow_without_rules(self):
+        text = comment.format_comment(make_report([], missing_rules='empty_policy'), make_run(),
+                                      changed_workflow=_WORKFLOW)
+        self.assertIn('### ⚠️ Repo Size Guardian: results not verified\n', text)
+
+    def test_removed_policy(self):
+        text = comment.format_comment(make_report([], missing_rules='no_policy'), make_run(),
+                                      changed_policy=_POLICY)
+        self.assertIn(f'removes the policy, `{_POLICY}`.', text)
+        self.assertNotIn('results use the policy', text)
+
+    def test_reason_is_shown_as_text(self):
+        reason = '![x](http://e.test/i.png) <img> @org/team *a* `b` \\| see https://e.test/a_b'
+        text = comment.format_comment(
+            make_report([ReportedFile('a', 'warn', 1, [reason])]), make_run())
+        self.assertIn('!\\[x](http://e.test/i.png) \\<img> @\u200borg/team \\*a\\* \\`b\\` '
+                      '\\\\\\| see https://e.test/a_b |', text)
+
     def test_files_past_the_limit_are_counted(self):
         files = [ReportedFile(f'{index}', 'warn') for index in range(MAX_FILES)]
         text = comment.format_comment(make_report(files, file_count=MAX_FILES + 3), make_run())

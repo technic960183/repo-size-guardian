@@ -81,7 +81,7 @@ Let the check report without failing while you tune your limits:
           max_binary_size_kb: 200
 ```
 
-The report still marks violations with ❌, but the check passes. Remove
+The comment still marks violations with ❌, but the check passes. Remove
 `continue-on-error` when you're ready to enforce your limits.
 
 ## 4. Open a pull request

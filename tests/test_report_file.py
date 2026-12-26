@@ -141,6 +141,11 @@ class TestParseReport(unittest.TestCase):
             'path is missing': self._file(path=None),
             'reason is a number': self._file(reasons=[1]),
             'size is text': self._file(size_bytes='1'),
+            'size is negative': self._file(size_bytes=-1),
+            'size is absurd': self._file(size_bytes=10 ** 400),
+            'policy path is not text': self._data(policy_path='\ud800'),
+            'failed without files': self._data(files=[], file_count=0, error_file_count=0),
+            'files without rules': self._data(missing_rules='no_policy'),
             'pull request is text': self._data(pull_request='7'),
         }
         for name, data in cases.items():

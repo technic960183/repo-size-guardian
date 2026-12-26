@@ -218,18 +218,23 @@ def find_changed_setup(api: GitHubApi, run: Dict[str, Any], pull_request: Dict[s
 # ---------------------------------------------------------------------------
 
 def _code(text: str) -> str:
-    """Format text as inline code that is also safe inside a table cell."""
+    """Format text as inline code."""
     text = text.encode('utf-8', 'replace').decode('utf-8')
-    text = re.sub(r'\s', ' ', text).replace('|', '\\|')
+    text = re.sub(r'\s', ' ', text)
     fence = '`' * (max((len(run) for run in re.findall('`+', text)), default=0) + 1)
     padding = ' ' if '`' in text else ''
     return f'{fence}{padding}{text}{padding}{fence}'
 
 
 def _cell(text: str) -> str:
-    """Keep text inside a single table cell, and a size such as "1 MB" on one line."""
+    """Format plain text for a table cell, keeping a size such as "1 MB" on one line."""
     text = text.encode('utf-8', 'replace').decode('utf-8')
-    text = re.sub(r'\s', ' ', text).replace('|', '\\|')
+    text = re.sub(r'\s', ' ', text)
+    # A reason can contain a rule's description, which a pull request can
+    # change. It must not add images or notify people in the bot's name.
+    # Plain URLs still become links.
+    text = re.sub(r'([\\`*\[<])', r'\\\1', text).replace('@', '@\u200b')
+    text = text.replace('|', '\\|')
     return re.sub(r'(\d) (?=[KMG]?B\b)', '\\1\u00a0', text)
 
 
@@ -237,7 +242,8 @@ def _file_row(item: ReportedFile) -> str:
     reason = '; '.join(item.reasons)
     if item.later_change:
         reason = append_sentence(reason, LATER_CHANGE_NOTES[item.later_change])
-    return (f'| {_SEVERITY_ICONS[item.severity]} | {_code(item.path)} '
+    path = _code(item.path).replace('|', '\\|')
+    return (f'| {_SEVERITY_ICONS[item.severity]} | {path} '
             f'| {_cell(format_size(item.size_bytes))} | {_cell(reason)} |')
 
 
@@ -284,7 +290,9 @@ def format_comment(report: Optional[ScanReport], run: Dict[str, Any],
     if changed_workflow:
         parts.append(f'> ⚠️ This pull request changes the workflow that runs this check, '
                      f"{_code(changed_workflow)}, so the results can't be verified.")
-    if changed_policy:
+    if changed_policy and report and report.missing_rules == 'no_policy':
+        parts.append(f'> ⚠️ This pull request removes the policy, {_code(changed_policy)}.')
+    elif changed_policy:
         parts.append(f'> ⚠️ This pull request changes the policy, {_code(changed_policy)}. '
                      'The results use the policy from this pull request.')
 

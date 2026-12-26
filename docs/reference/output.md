@@ -18,7 +18,7 @@ pull request replaces one violating version of a file with another.
 
 ## Scan counts
 
-Every report starts with a line such as:
+The job log starts with the scan counts:
 
 ```
 Commits scanned: 3  |  File changes: 3
@@ -35,6 +35,8 @@ A much smaller number means the wrong range was scanned: check
 
 In `diff` mode the line reads `Commits: 3  |  File changes in the final diff: 2`,
 since the commits aren't scanned one by one.
+
+The job summary gives the same numbers in a sentence.
 
 ## Job log
 
@@ -84,7 +86,8 @@ every rule it hit and the file's size, with no line number.
 ## Pull request comment
 
 Each pull request gets at most one comment, updated after every run. A pull
-request without violations gets none, unless an earlier run left one.
+request without violations gets none, unless an earlier run left one or the
+pull request changes the policy or the workflow.
 
 | Title | Meaning |
 |---|---|
@@ -135,6 +138,7 @@ the pull request's author has to act, it also says to ask a maintainer.
 | `The checkout doesn't have the full history.` | `actions/checkout` fetched only the latest commits. | Set `fetch-depth: 0`. |
 | `Git can't read a repository here.` | There is no checkout, or Git refuses to read it. | Add an `actions/checkout` step before this action, or read the Git error that follows. |
 | `This workflow ran on the … event, which has no pull request.` | The workflow ran on another event. | Use `on: pull_request`, or set `base_ref` and `head_ref`. |
+| `This workflow ran on the pull_request_target event, …` | That event checks out the base branch, so the pull request's commits are missing. | Use `on: pull_request`. |
 | `No pull request to scan.` | The command ran outside GitHub Actions. | Set `--base-ref`. |
 | `The commit to scan, …, isn't in this checkout.` | GitHub's merge ref for the pull request is out of date, often after a push that conflicts with the base branch. | The author resolves any conflicts and pushes again. |
 | `The base commit, …, isn't in this checkout.` | The checkout has neither the base branch nor the commit it was at. | Fetch the base branch before this action. |
@@ -142,6 +146,7 @@ the pull request's author has to act, it also says to ask a maintainer.
 | `… and … have no commit in common.` | The history of the base branch was rewritten. | The author rebases the pull request onto it. |
 | `Policy file … contains invalid YAML` | The policy file isn't valid YAML. An unquoted `size` value or glob gets an added hint to quote it. | Fix the syntax. |
 | `Policy file … is invalid` | The policy breaks a [validation](policy.md#validation) rule. | Fix the key the message names. |
+| `Policy file … isn't valid UTF-8` | The policy file is saved in another encoding. | Save it as UTF-8. |
 | `Could not read policy file` | The file at `policy_path` can't be read. | Check its permissions. |
 | `The policy file … can't be used together with these inputs` | A policy file exists and `disallow_extensions`, `max_text_size_kb` or `max_binary_size_kb` is also set. | Remove one or the other. |
 | `` `fail_on` must be … ``, and the same for other inputs | The input has a value it doesn't accept. | See [Inputs](workflow.md#inputs). |

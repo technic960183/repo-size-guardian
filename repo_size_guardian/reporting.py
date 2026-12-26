@@ -251,14 +251,14 @@ def format_console_report(entries: Sequence[ReportEntry], stats: ScanStats) -> s
     ]
 
     for entry in entries:
-        message = _entry_reason(entry)
         lines.append(
             "  {severity:<5}  {sha}  {path}  ({size})  {message}  [{rule_label}]".format(
                 severity=entry.severity.upper(),
                 sha=short_sha(entry.commit_sha),
-                path=entry.path,
+                # A line break in a path could start a workflow command.
+                path=" ".join(entry.path.splitlines()),
                 size=format_size(entry.size_bytes),
-                message=message,
+                message=_entry_reason(entry),
                 rule_label=_entry_rule_label(entry),
             )
         )
@@ -476,14 +476,15 @@ def append_to_file(path: str, content: str) -> None:
     other steps in the same job may also write to, hence append rather than
     overwrite) as well as the job summary written for a configuration or
     internal error. Never raises: an unwritable path (e.g. a misconfigured
-    environment) prints a warning to stderr instead of failing the run.
+    environment) prints a warning to stderr instead of failing the run. A path
+    that isn't valid UTF-8 is written with its odd bytes escaped.
 
     Args:
         path: File path to append to.
         content: Text to append.
     """
     try:
-        with open(path, 'a', encoding='utf-8') as handle:
+        with open(path, 'a', encoding='utf-8', errors='backslashreplace') as handle:
             handle.write(content)
     except OSError as exc:
         print(

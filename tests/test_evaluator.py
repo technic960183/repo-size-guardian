@@ -292,6 +292,13 @@ class TestPolicyRuleMessages(unittest.TestCase):
             entries[0].violations[0].message,
             "Logs belong in the artifact store (over 50 KB)")
 
+    def test_description_is_put_on_one_line(self):
+        rule = Rule(name='r', description='First.\n::error::second.\n', match_extensions=['log'],
+                    match_size=SizeCondition('>', 1, 'KB'), action='warn')
+        entries = evaluate_blobs(
+            [make_blob(path='a.log', size_bytes=2000)], [rule], EvaluationConfig())
+        self.assertEqual(entries[0].violations[0].message, 'First. ::error::second (over 1 KB)')
+
     def test_every_size_operator_has_words(self):
         cases = {'>': 'over 1 KB', '>=': 'at least 1 KB', '<': 'under 1 KB', '<=': 'at most 1 KB'}
         for operator, words in cases.items():

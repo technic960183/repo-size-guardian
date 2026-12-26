@@ -69,7 +69,7 @@ jobs:
 
 That's the whole setup.
 
-For more control, replace those inputs with a policy file:
+For more control, use a policy file instead of those inputs:
 
 ```yaml
 # .github/repo-size-guardian.yml
@@ -79,6 +79,8 @@ rules:
     action: stop
   - id: no-executables
     match: { extensions: [exe, dll, zip] }
+  - id: large-binaries
+    match: { binary: true, size: ">200KB" }
   - id: large-csv
     description: CSV files belong in the data bucket
     match: { globs: ["**/*.csv"], size: ">2MB" }

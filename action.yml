@@ -116,7 +116,8 @@ runs:
         args=()
         add_arg() {
           if [ -n "$2" ]; then
-            args+=("$1" "$2")
+            # In one word, so a value that starts with "-" isn't read as an option.
+            args+=("$1=$2")
           fi
         }
         add_arg --policy-path "${INPUT_POLICY_PATH:-}"

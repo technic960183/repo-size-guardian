@@ -827,6 +827,14 @@ class TestPolicyFromDictErrors(unittest.TestCase):
         self.assertIn('transient', message)
         self.assertIn('transient_version', message)
 
+    def test_action_that_is_a_list(self):
+        self.assertPolicyErrorMentions(
+            {'rules': [{'match': {'binary': True}, 'action': ['warn']}]}, 'action', 'warn')
+
+    def test_unknown_keys_of_different_types(self):
+        # YAML reads an unquoted `on` as True.
+        self.assertPolicyErrorMentions({'rules': [{True: 1, 'foo': 2}]}, 'Unknown key')
+
     def test_null_glob_entry_points_at_quoting(self):
         # An unquoted "#pattern" list item is a YAML comment, leaving null.
         self.assertPolicyErrorMentions(
@@ -1065,6 +1073,23 @@ class TestLoadPolicy(unittest.TestCase):
         with self.assertRaises(PolicyError) as ctx:
             load_policy(path)
         self.assertIn("start with '*', '!' or '#'", str(ctx.exception))
+
+    def test_quoting_hint_inside_flow_collections(self):
+        for match in ('{ size: >500KB }', '{ globs: [*.md] }', '{ globs: [!keep.log] }',
+                      '{ globs: [#x] }'):
+            with self.subTest(match):
+                path = self._write('flow.yml', f'rules:\n  - match: {match}\n')
+                with self.assertRaises(PolicyError) as ctx:
+                    load_policy(path)
+                self.assertIn('Put quotes around size values', str(ctx.exception))
+
+    def test_file_that_is_not_utf8_is_named(self):
+        path = os.path.join(self.tmp_dir, 'latin1.yml')
+        with open(path, 'wb') as fh:
+            fh.write(b'# caf\xe9\n')
+        with self.assertRaises(PolicyError) as ctx:
+            load_policy(path)
+        self.assertIn("latin1.yml` isn't valid UTF-8", str(ctx.exception))
 
     def test_no_quoting_hint_for_an_unrelated_yaml_error(self):
         path = self._write('other_bad.yml', 'rules: [unclosed\n')

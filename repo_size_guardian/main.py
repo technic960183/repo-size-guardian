@@ -448,6 +448,10 @@ def _missing_object_error(ref: str, side: str, is_input: bool) -> Optional[Confi
     if is_input:
         return ConfigError(
             f"`{side}_ref` is set to `{ref}`, which isn't in this checkout. Check the value.")
+    if side == 'head' and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request_target':
+        return ConfigError(
+            "This workflow ran on the pull_request_target event, which checks out "
+            "the base branch instead of the pull request. Use `on: pull_request`.")
     if side == 'head':
         return ConfigError(
             f"The commit to scan, `{ref}`, isn't in this checkout. Resolve any "

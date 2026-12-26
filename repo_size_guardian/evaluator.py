@@ -162,8 +162,11 @@ def _input_rule_message(rule: Rule, blob: Blob) -> str:
 
 def _policy_rule_message(rule: Rule) -> str:
     """Build the hit message for a user-defined policy rule."""
-    message = rule.description or "Matches the rule '{0}'".format(rule.name)
+    # On one line, so that a multi-line description can't break the report's
+    # layout or start a workflow command in the job log.
+    message = " ".join(rule.description.split()) or "Matches the rule '{0}'".format(rule.name)
     if rule.match_size is not None:
-        message += " ({0} {1})".format(
-            _SIZE_OPERATOR_WORDS[rule.match_size.operator], rule.match_size.render_threshold())
+        message = "{0} ({1} {2})".format(
+            message.rstrip('.。'), _SIZE_OPERATOR_WORDS[rule.match_size.operator],
+            rule.match_size.render_threshold())
     return message

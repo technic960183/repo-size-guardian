@@ -14,9 +14,10 @@ with:
 - Your policy file, if you use one, and the action's inputs.
 - What you expected, and what happened.
 
-The [exit code](docs/reference/output.md#exit-codes) in the log tells you
-whether it's a bug. Code 2 is a configuration problem, and the message says
-what to fix. Code 3 is always a bug: please include the full traceback.
+If the action stopped with an error, the
+[exit code](docs/reference/output.md#exit-codes) in the log tells you why.
+Code 2 is a configuration problem, and the message says what to fix. Code 3
+is always a bug: please include the full traceback.
 
 ## Changing the code
 

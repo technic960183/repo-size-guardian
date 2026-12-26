@@ -129,6 +129,10 @@ class TestFormatConsoleReport(unittest.TestCase):
         text = format_console_report([entry], ScanStats())
         self.assertIn('-------', text)
 
+    def test_line_break_in_a_path_cannot_start_a_workflow_command(self):
+        text = format_console_report([make_entry(path='a\n::error::b')], ScanStats())
+        self.assertNotIn('\n::error::', text)
+
     def test_unknown_size_renders_placeholder(self):
         entry = make_entry(size_bytes=None)
         text = format_console_report([entry], ScanStats())
@@ -630,6 +634,15 @@ class TestReportOrchestrator(unittest.TestCase):
                 os.environ['GITHUB_STEP_SUMMARY'] = old_summary
             if old_output is not None:
                 os.environ['GITHUB_OUTPUT'] = old_output
+
+    def test_path_that_is_not_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'summary.md')
+            config = ReportConfig(step_summary_path=path, github_output_path=None)
+            report([make_entry(path='caf\udce9.exe')], ScanStats(), config, failed=True,
+                   stream=io.StringIO())
+            with open(path, encoding='utf-8') as f:
+                self.assertIn('caf\\udce9.exe', f.read())
 
     def test_step_summary_is_appended_not_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:

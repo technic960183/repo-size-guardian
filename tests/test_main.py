@@ -265,6 +265,38 @@ class TestFailOnSeverity(GitRepoTestBase):
         self.assertIn('WARN', stdout)
 
 
+class TestSettingsReachTheReports(GitRepoTestBase):
+    """`fail_on` and `policy_path` change what the reports say."""
+
+    def _scan(self, policy):
+        self.helper.commit_file('README.md', 'hello', 'Base commit')
+        self.helper.create_branch('feature')
+        self.helper.commit_file('a.exe', 'x', 'Add an exe')
+        self.helper.create_file('custom.yml', policy)
+        with tempfile.TemporaryDirectory() as directory:
+            summary_path = os.path.join(directory, 'summary.md')
+            report_path = os.path.join(directory, 'report.json')
+            env = {'GITHUB_STEP_SUMMARY': summary_path, REPORT_FILE_ENV: report_path}
+            with mock.patch.dict(os.environ, env):
+                run_cli(['--base-ref', 'main', '--head-ref', 'feature',
+                         '--policy-path', 'custom.yml', '--fail-on', 'any'])
+            with open(summary_path, encoding='utf-8') as summary, \
+                    open(report_path, encoding='utf-8') as report:
+                return summary.read(), parse_report(report.read())
+
+    def test_fail_on_any(self):
+        summary, report = self._scan(
+            'rules:\n  - match: {extensions: [exe]}\n    action: warn\n')
+        self.assertIn('Warnings fail this check too.', summary)
+        self.assertEqual((report.failed, report.fail_on), (True, 'any'))
+
+    def test_policy_path(self):
+        summary, report = self._scan('rules: []\n')
+        self.assertIn('The policy file `custom.yml` has no rules.', summary)
+        self.assertEqual((report.policy_path, report.missing_rules),
+                         ('custom.yml', 'empty_policy'))
+
+
 class TestUploadReport(GitRepoTestBase):
     """A scan writes the comment action's report, pass or fail."""
 
@@ -1085,10 +1117,11 @@ class TestNoMergeBase(GitRepoTestBase):
         self.helper.create_orphan_branch('unrelated')
         self.helper.commit_file('other.txt', 'other', 'Unrelated root commit')
 
-        exit_code, _stdout, stderr = run_cli([
+        exit_code, stdout, stderr = run_cli([
             '--base-ref', 'main', '--head-ref', 'unrelated',
         ])
         self.assertEqual(exit_code, 2)
+        self.assertNotIn('ask a maintainer', stdout)
         self.assertIn('`main` and `unrelated` have no commit in common', stderr)
 
 
@@ -1129,6 +1162,14 @@ class TestMissingCommitInCheckout(GitRepoTestBase):
         self.assertIn('::error::', stdout)
         # The author can fix this one, so it must not blame the setup.
         self.assertNotIn('ask a maintainer', stdout)
+
+    def test_pull_request_target_is_a_setup_problem(self):
+        base_sha = self.helper.commit_file('README.md', 'hello', 'Base commit')
+        with mock.patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'pull_request_target'}):
+            exit_code, stdout, stderr = self._run_with_event(base_sha, 'f' * 40)
+        self.assertEqual(exit_code, 2)
+        self.assertIn('Use `on: pull_request`.', stderr)
+        self.assertIn('ask a maintainer', stdout)
 
     def test_missing_base_sha(self):
         head_sha = self.helper.commit_file('README.md', 'hello', 'Head commit')

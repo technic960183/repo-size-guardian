@@ -47,19 +47,27 @@ _SIZE_CONDITION_RE = re.compile(
 )
 _UNIT_MULTIPLIERS = {'B': 1, 'KB': 1024, 'MB': 1024 ** 2, 'GB': 1024 ** 3}
 
-#: PyYAML `context` values that mean a scanner error came from an unquoted
-#: value starting with a character YAML treats specially: `>`/`|` (block
-#: scalar indicators, what an unquoted size like `>500KB` produces) or `*`
-#: (alias indicator, what an unquoted glob like `*.md` produces).
+#: PyYAML `context` values that mean a parse error probably came from an
+#: unquoted value starting with a character YAML treats specially: `>` (what
+#: an unquoted size like `>500KB` produces), `*` (alias indicator, as in
+#: `*.md`), `!` (tag indicator) or `#` (comment). The last three are what
+#: they cause inside `{ ... }` or `[ ... ]`.
 _QUOTING_HINT_CONTEXTS = frozenset({
     'while scanning a block scalar',
     'while scanning an alias',
+    'while scanning for the next token',
+    'while scanning a tag',
+    'while parsing a flow node',
 })
-#: Start of the PyYAML `problem` for an unknown tag, what an unquoted glob
-#: like `!keep.log` (a gitignore exclusion) produces.
-_QUOTING_HINT_TAG_PROBLEM = 'could not determine a constructor for the tag'
+#: Starts of the PyYAML `problem` that an unquoted glob like `!keep.log` (a
+#: gitignore exclusion) produces: an unknown tag, or, in `[!keep.log]`, a tag
+#: that swallowed the closing bracket.
+_QUOTING_HINT_TAG_PROBLEMS = (
+    'could not determine a constructor for the tag',
+    "expected ',' or ']', but got '}'",
+)
 _QUOTING_HINT = (
-    ' Put quotes around size values and around globs that start with \'*\', '
+    '\nPut quotes around size values and around globs that start with \'*\', '
     '\'!\' or \'#\', e.g. size: ">500KB" or globs: ["*.md"].'
 )
 
@@ -164,7 +172,7 @@ class Rule:
             policy rule. Always set (equal to `name`) for a quick-start
             rule.
         description: Free-form text shown in reports in place of the
-            default `"Matched rule '<name>'"` message. Unused by a
+            default `"Matches the rule '<name>'"` message. Unused by a
             quick-start rule, which has its own fixed message.
         match_globs / match_extensions / match_mime_types: A blob matches
             on one of these keys if its path/extension/MIME type matches
@@ -291,13 +299,15 @@ def load_policy(path: Optional[str]) -> Tuple[Policy, bool]:
     try:
         with open(path, 'r', encoding='utf-8') as policy_file:
             data = yaml.safe_load(policy_file)
+    except UnicodeDecodeError as exc:
+        raise PolicyError(f"Policy file `{path}` isn't valid UTF-8: {exc}") from exc
     except OSError as exc:
         raise PolicyError(f"Could not read policy file `{path}`: {exc}") from exc
     except yaml.YAMLError as exc:
         message = f"Policy file `{path}` contains invalid YAML: {exc}"
         problem = getattr(exc, 'problem', None) or ''
         if (getattr(exc, 'context', None) in _QUOTING_HINT_CONTEXTS
-                or problem.startswith(_QUOTING_HINT_TAG_PROBLEM)):
+                or problem.startswith(_QUOTING_HINT_TAG_PROBLEMS)):
             message += _QUOTING_HINT
         raise PolicyError(message) from exc
 
@@ -490,7 +500,7 @@ def _type_name(value: Any) -> str:
 
 def _check_known_keys(mapping: Dict[str, Any], allowed: Iterable[str], context: str) -> None:
     """Raise PolicyError naming the offending key and the accepted keys, if any is unknown."""
-    unknown = sorted(set(mapping.keys()) - set(allowed))
+    unknown = sorted(set(mapping.keys()) - set(allowed), key=str)
     if unknown:
         accepted = ', '.join(sorted(allowed))
         raise PolicyError(
@@ -588,7 +598,7 @@ def _parse_rule(rule_data: Any, index: int) -> Rule:
         )
 
     action = rule_data.get('action', 'error')
-    if action not in _VALID_ACTIONS:
+    if not isinstance(action, str) or action not in _VALID_ACTIONS:
         accepted = ', '.join(sorted(_VALID_ACTIONS))
         raise PolicyError(f"`{context}.action` must be one of: {accepted}; got {action!r}")
 

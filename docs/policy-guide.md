@@ -101,8 +101,8 @@ limit, so on its own it passes. If a later commit deletes it or shrinks it to
 1 KB, nobody needs the 300 KB version anymore, and the rule warns about it.
 
 `transient_version` matches a version of a file that exists at neither end of
-the pull request. `transient` is narrower: it matches only if the whole file
-is gone, not if it was changed. Always pair `transient_version` with a `size`
+the pull request. `transient` is narrower: it matches only files that the pull
+request itself adds and then deletes. Always pair `transient_version` with a `size`
 condition: on its own it matches every intermediate edit.
 
 Both need `scan_mode: history`, the default. In `diff` mode only the final

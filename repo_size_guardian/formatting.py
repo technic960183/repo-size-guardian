@@ -45,13 +45,13 @@ def format_number(value: float) -> str:
     `1.04858e+06`).
 
     Args:
-        value: The number, e.g. `500.0`, `1.5` or `1048576.0`.
+        value: The number, 0 or more, e.g. `500.0`, `1.5` or `1048576.0`.
 
     Returns:
         The number without a trailing `.0`, e.g. `"500"`, `"1.5"` or
         `"1048576"`.
     """
-    return '{0:f}'.format(value).rstrip('0').rstrip('.')
+    return '{0:f}'.format(abs(value)).rstrip('0').rstrip('.')
 
 
 def format_count(count: int, singular: str, plural: Optional[str] = None) -> str:
