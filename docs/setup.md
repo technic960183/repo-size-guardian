@@ -6,10 +6,9 @@ required.
 
 ## 1. Add the pull request comment
 
-Add a second workflow:
+Add a second workflow, `.github/workflows/repo-size-guardian-comment.yml`:
 
 ```yaml
-# .github/workflows/repo-size-guardian-comment.yml
 name: Repo Size Guardian comment
 on:
   workflow_run:

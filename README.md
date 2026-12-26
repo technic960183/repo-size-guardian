@@ -23,10 +23,9 @@ checks only what a pull request adds or changes.
 
 ## Set it up
 
-Add this file to your repository, with the limits you want:
+Create `.github/workflows/repo-size-guardian.yml`, with the limits you want:
 
 ```yaml
-# .github/workflows/repo-size-guardian.yml
 name: Repo Size Guardian
 on: pull_request
 
@@ -67,7 +66,6 @@ advice to authors. The rules go in `.github/repo-size-guardian.yml`, in place
 of the limits above. These produced the comment at the top of this page:
 
 ```yaml
-# .github/repo-size-guardian.yml
 rules:
   - id: allowed
     match: { globs: ["vendor/**", "docs/intro.mp4"] }

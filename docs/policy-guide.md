@@ -165,9 +165,8 @@ rules:
     action: warn
 ```
 
-When you add a rule of your own, put it under `# Limits` if it restricts
-files, and under `# Exceptions` if it treats some files differently from the
-limits.
+The two sections only keep this example tidy. In your own policy, rules can go
+in any order, as long as each `stop` comes before the rules it should skip.
 
 ## Next
 
