@@ -9,7 +9,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="repo-size-guardian",
-    version="0.1.0",
+    version="1.0.0",
     author="Yuan-Ming Hsu",
     description=(
         "Blocks large or disallowed files from entering your repo's Git "
@@ -26,7 +26,7 @@ setup(
         ],
     },
     classifiers=[
-        "Development Status :: 3 - Alpha",
+        "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",

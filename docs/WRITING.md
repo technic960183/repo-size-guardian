@@ -46,7 +46,7 @@ pages are for scanning: tables and one-line definitions.
 Readers paste examples as they are, so every example works as written.
 
 The README uses absolute links, because it is also shown on the Marketplace
-and PyPI pages. Other pages link relatively.
+page. Other pages link relatively.
 
 ## Images
 

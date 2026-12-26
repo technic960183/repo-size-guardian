@@ -80,29 +80,33 @@ workflow sets `fail_on: any`. A `warn` or `error` rule doesn't end checking,
 so a big CSV would also fail `max_text_size_kb`. `csv-handled` stops every
 CSV right after `large-csv`, so a CSV is only ever warned about.
 
-## 6. Catch files a pull request adds and removes again
+`description` replaces the default reason, `Matches the rule 'large-csv'`,
+in every report. Use it to tell the author where such a file belongs in your
+repository.
+
+## 6. Be stricter with files that are gone by the end
 
 Add to the end of the list:
 
 ```yaml
-  - id: added-then-removed
-    description: Files that don't survive to the end of this pull request
-    match: { transient: true, size: ">200KB" }
-    action: warn
-  - id: shrunk-in-history
-    description: An earlier, larger version of this file stays in history
-    match: { transient_version: true, size: ">1MB" }
+  - id: left-in-history
+    match: { transient_version: true, size: ">200KB" }
     action: warn
 ```
 
-`transient` matches a file that exists at neither end of the pull request:
-added in one commit, deleted in a later one. `transient_version` also
-matches an earlier version of a file that is still there at the end, such
-as a 50 MB CSV later shrunk to 1 KB. Always pair `transient_version` with a
-`size` condition: on its own it matches every intermediate edit.
+The rules above already check every commit, so a file over their limits fails
+even if a later commit deletes it. This rule adds a lower limit for versions
+of a file that only the history keeps. A 300 KB log is under the 500 KB text
+limit, so on its own it passes. If a later commit deletes it or shrinks it to
+1 KB, nobody needs the 300 KB version anymore, and the rule warns about it.
+
+`transient_version` matches a version of a file that exists at neither end of
+the pull request. `transient` is narrower: it matches only if the whole file
+is gone, not if it was changed. Always pair `transient_version` with a `size`
+condition: on its own it matches every intermediate edit.
 
 Both need `scan_mode: history`, the default. In `diff` mode only the final
-result is scanned, so neither ever matches.
+result is scanned, so there is nothing for them to match.
 
 ## 7. The whole policy
 
@@ -134,14 +138,8 @@ rules:
   - id: no-executables
     match: { extensions: [exe, dll, zip] }
 
-  - id: added-then-removed
-    description: Files that don't survive to the end of this pull request
-    match: { transient: true, size: ">200KB" }
-    action: warn
-
-  - id: shrunk-in-history
-    description: An earlier, larger version of this file stays in history
-    match: { transient_version: true, size: ">1MB" }
+  - id: left-in-history
+    match: { transient_version: true, size: ">200KB" }
     action: warn
 ```
 

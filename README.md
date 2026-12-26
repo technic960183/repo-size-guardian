@@ -6,12 +6,18 @@
 Keep large files out of your Git history, including the ones a pull request
 adds in one commit and deletes in a later one.
 
-Such a file still lives in your history, and in every clone, for good. Most
-size checks only look at the final diff; repo-size-guardian checks every
-commit a pull request brings in, and blocks the files you don't want before
-they enter your repository.
+Merged along with its commits, such a file stays in your history, and in
+every clone, for good. Most size checks only look at the final diff;
+repo-size-guardian checks every commit a pull request brings in, and blocks
+the files you don't want before they enter your repository.
 
-![Job summary of a pull request blocked by repo-size-guardian](https://raw.githubusercontent.com/technic960183/repo-size-guardian/resource/images/job-summary.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/technic960183/repo-size-guardian/resource/images/comment-dark.png">
+  <img alt="Example comment: Repo Size Guardian lists three files, including a deleted video that an earlier commit still contains" src="https://raw.githubusercontent.com/technic960183/repo-size-guardian/resource/images/comment-light.png">
+</picture>
+
+`demo.mp4` was deleted in the very next commit. "Files changed" no longer
+shows it, but every clone would still download it.
 
 ## Usage
 
@@ -35,7 +41,9 @@ jobs:
 ```
 
 This blocks a commit that adds a text file over 1000 KB, a binary file over
-200 KB, or a file with a banned extension, at any size.
+200 KB, or a file with a banned extension, at any size. If you squash-merge
+your pull requests, add `scan_mode: diff`: only the final result reaches your
+branch, so only that needs checking.
 
 A second workflow lists those files in a comment on the pull request:
 
@@ -71,28 +79,20 @@ rules:
     action: stop
   - id: no-executables
     match: { extensions: [exe, dll, zip] }
-  - id: large-assets
-    match: { size: ">5MB" }
   - id: large-csv
     description: CSV files belong in the data bucket
     match: { globs: ["**/*.csv"], size: ">2MB" }
     action: warn
-  - id: added-then-removed
-    description: Files that don't survive to the end of this pull request
-    match: { transient: true, size: ">1MB" }
-    action: warn
 ```
 
-Rules run top to bottom: `stop` skips every later rule for a matching file,
-so nothing under `vendor/` ever reaches the checks below it. `warn` reports
-a file without failing the job. The last rule catches a file added and
-deleted within the same pull request — the kind of change a check on the
-final diff alone would never see.
+Rules run top to bottom. `stop` skips every later rule for a matching file,
+so nothing under `vendor/` is checked. `warn` reports a file without failing
+the job, and `description` tells the author what to do about it. The
+[policy guide](https://github.com/technic960183/repo-size-guardian/blob/main/docs/policy-guide.md)
+builds a complete policy step by step.
 
 - Rules by path, extension, type or size, each set to warn, block, or stop
   checking further rules
-- Catches a file even if a later commit in the same pull request removes or
-  shrinks it
 - Results in a comment on the pull request, in the job summary and as
   annotations
 - Works on pull requests from forks, without any secrets

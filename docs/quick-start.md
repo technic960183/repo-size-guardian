@@ -65,17 +65,24 @@ The check now fails when any commit in a pull request adds a text file over
 `disallow_extensions: "exe, zip"`, bans file types at any size. For anything
 more, the [policy guide](policy-guide.md) covers moving to a policy file.
 
-## 3. If your repository already has history
+If you squash-merge your pull requests, also add `scan_mode: diff`. Only the
+final result reaches your branch, so a file that a pull request adds and
+deletes again does no harm.
 
-Let the check report without blocking while you tune your limits:
+## 3. Try it without blocking (optional)
+
+Let the check report without failing while you tune your limits:
 
 ```yaml
       - uses: technic960183/repo-size-guardian@v1
         continue-on-error: true
+        with:
+          max_text_size_kb: 1000
+          max_binary_size_kb: 200
 ```
 
-Violations still appear in the report, but the check passes. Remove the line
-when you're ready to enforce them.
+The report still marks violations with ❌, but the check passes. Remove
+`continue-on-error` when you're ready to enforce your limits.
 
 ## 4. Open a pull request
 
@@ -85,11 +92,11 @@ looks like this:
 ```
 Repo Size Guardian scan report
 ================================
-Commits scanned: 3  |  Blobs scanned: 3  |  Unique blobs: 2
+Commits scanned: 3  |  File changes: 3
 
-  ERROR  b1c5b3a  assets/demo.mp4  (1.4 MB)  Binary file size 1464.8 KB exceeds 200 KB limit  [rule: max_binary_size_kb]
+  ERROR  b1c5b3a  assets/demo.mp4  (1.4 MB)  Binary file over the 200 KB limit. Deleted later, but an earlier commit still contains it.  [rule: max_binary_size_kb]
 
-1 violation(s) in 1 file(s) (1 error)
+1 violation in 1 file (1 error)
 ```
 
 Here, the pull request added `assets/demo.mp4` and deleted it again in the
