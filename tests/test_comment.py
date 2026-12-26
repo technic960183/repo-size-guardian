@@ -86,12 +86,11 @@ class FakeApi:
         if '/artifacts?' in path:
             found = [{'id': 1, 'expired': False}] if self.artifact is not None else []
             return {'artifacts': found}
-        if path.startswith('/pulls?'):
-            return self.pull_requests
         if path.startswith('/compare/'):
             return {'merge_base_commit': {'sha': _BASE}}
+        items = self.pull_requests if path.startswith('/pulls?') else self.comments
         page = int(re.search(r'&page=(\d+)', path).group(1))
-        return self.comments[(page - 1) * 100:page * 100]
+        return items[(page - 1) * 100:page * 100]
 
     def get_or_none(self, path):
         name, _, ref = path[len('/contents/'):].partition('?ref=')
@@ -184,6 +183,10 @@ class TestFindPullRequest(unittest.TestCase):
 
     def test_matching_head(self):
         self.assertEqual(self._find([make_pull_request(4)]), 4)
+
+    def test_match_on_a_later_page(self):
+        others = [make_pull_request(number, 'f' * 40) for number in range(100, 200)]
+        self.assertEqual(self._find(others + [make_pull_request(4)]), 4)
 
     def test_newer_commits_make_the_run_outdated(self):
         self.assertIsNone(self._find([make_pull_request(head_sha='f' * 40)]))

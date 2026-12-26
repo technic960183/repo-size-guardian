@@ -135,7 +135,10 @@ def find_pull_request(api: GitHubApi, run: Dict[str, Any],
     Find the open pull request a workflow run belongs to.
 
     GitHub leaves the run's own `pull_requests` list empty for a pull request
-    from a fork, so this looks for the run's head branch and commit instead.
+    from a fork, so this looks through the open ones for the run's head
+    commit. The API's `head=owner:branch` filter would be shorter, but it can
+    miss a pull request when the owner has several repositories in the same
+    fork network.
 
     Args:
         api: The API client.
@@ -149,13 +152,21 @@ def find_pull_request(api: GitHubApi, run: Dict[str, Any],
     head_repository = run.get('head_repository')
     if not head_repository:
         return None
-    head = urllib.parse.quote(f"{head_repository['owner']['login']}:{run['head_branch']}", safe='')
-    candidates = [
-        pull_request
-        for pull_request in api.request('GET', f'/pulls?state=open&head={head}&per_page=100')
-        if pull_request['head']['sha'] == run['head_sha']
-        and (pull_request['head']['repo'] or {}).get('id') == head_repository['id']
-    ]
+    candidates: List[Dict[str, Any]] = []
+    page = 1
+    # A new commit updates every pull request it belongs to, so they are next
+    # to each other in this order and the first page nearly always has them.
+    while not candidates:
+        pull_requests = api.request(
+            'GET', f'/pulls?state=open&sort=updated&direction=desc&per_page=100&page={page}')
+        candidates = [
+            item for item in pull_requests
+            if item['head']['sha'] == run['head_sha']
+            and (item['head']['repo'] or {}).get('id') == head_repository['id']
+        ]
+        if len(pull_requests) < 100:
+            break
+        page += 1
     if len(candidates) > 1:
         number = report.pull_request if report else None
         candidates = [item for item in candidates if item['number'] == number]
