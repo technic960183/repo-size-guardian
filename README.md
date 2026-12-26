@@ -17,6 +17,7 @@ they enter your repository.
 
 ```yaml
 # .github/workflows/repo-size-guardian.yml
+name: Repo Size Guardian
 on: pull_request
 
 jobs:
@@ -33,9 +34,32 @@ jobs:
           disallow_extensions: "exe, dll, zip"
 ```
 
-That's the whole setup: it blocks a commit that adds a text file over
-1000 KB, a binary file over 200 KB, or a file with a banned extension, at
-any size.
+This blocks a commit that adds a text file over 1000 KB, a binary file over
+200 KB, or a file with a banned extension, at any size.
+
+A second workflow lists those files in a comment on the pull request:
+
+```yaml
+# .github/workflows/repo-size-guardian-comment.yml
+name: Repo Size Guardian comment
+on:
+  workflow_run:
+    workflows: [Repo Size Guardian]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: technic960183/repo-size-guardian/comment@v1
+```
+
+That's the whole setup.
 
 For more control, replace those inputs with a policy file:
 
@@ -69,10 +93,9 @@ final diff alone would never see.
   checking further rules
 - Catches a file even if a later commit in the same pull request removes or
   shrinks it
-- Results in the job summary and as annotations on the pull request
-- Needs no token or extra permissions
-- Optionally lists the files in a comment on the pull request, including one
-  from a fork
+- Results in a comment on the pull request, in the job summary and as
+  annotations
+- Works on pull requests from forks, without any secrets
 
 **[Quick start →](https://github.com/technic960183/repo-size-guardian/blob/main/docs/quick-start.md)**
 · [Policy guide](https://github.com/technic960183/repo-size-guardian/blob/main/docs/policy-guide.md)

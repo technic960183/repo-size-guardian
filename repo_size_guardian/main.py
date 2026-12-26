@@ -161,7 +161,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--upload-report",
         type=str,
-        default="false",
+        default="true",
         help="Write the report that the comment action reads (true/false); "
              "the action uploads it as an artifact"
     )

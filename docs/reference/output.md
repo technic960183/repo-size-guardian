@@ -9,7 +9,7 @@ What the action reports, and what its errors mean.
 | [Job log](#job-log) | Every violating file, plus the scan counts. | None |
 | [Job summary](#job-summary) | A table of violating files, with hints on how to fix them. | First 100 files |
 | [Annotations](#annotations) | One per violating file, attached to it. | `max_annotations`, and GitHub's own cap |
-| [Pull request comment](#pull-request-comment) | A table of violating files, if you [set it up](workflow.md#pull-request-comment). | First 20 files |
+| [Pull request comment](#pull-request-comment) | A table of violating files. Comes from a [second workflow](workflow.md#pull-request-comment). | First 20 files |
 | [Step outputs](workflow.md#outputs) | `violating_file_count`, `violation_count` and `summary`. | None |
 
 A file can hit more than one rule; it still appears once, at its highest
@@ -80,7 +80,7 @@ request without violations gets none, unless an earlier run left one.
 | ❌ … against the policy | The violations fail the job. |
 | ⚠️ … to check | There are violations, but they don't fail the job. |
 | ✅ … no violations | An earlier run found violations; the latest one didn't. |
-| ⚠️ … no results | The scan stopped before finishing, e.g. on a configuration error, or `upload_report` isn't set. |
+| ⚠️ … no results | The scan stopped before finishing, e.g. on a configuration error, or its report wasn't uploaded. |
 
 The table lists each path once, errors first, then largest first. The size
 is that of the path's largest violating version.

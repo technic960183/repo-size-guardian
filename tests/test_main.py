@@ -301,7 +301,7 @@ class TestFailOnSeverity(GitRepoTestBase):
 
 
 class TestUploadReport(GitRepoTestBase):
-    """`--upload-report` writes the comment action's report, pass or fail."""
+    """A scan writes the comment action's report, pass or fail."""
 
     def _scan(self, *argv):
         self.helper.commit_file('README.md', 'hello', 'Base commit')
@@ -319,14 +319,14 @@ class TestUploadReport(GitRepoTestBase):
                 return exit_code, parse_report(handle.read())
 
     def test_failing_scan_writes_the_report(self):
-        exit_code, report = self._scan('--upload-report', 'true')
+        exit_code, report = self._scan()
         self.assertEqual(exit_code, 1)
         self.assertTrue(report.failed)
         self.assertEqual([item.path for item in report.files], ['a.exe'])
         self.assertEqual(report.policy_path, '.github/repo-size-guardian.yml')
 
-    def test_off_by_default(self):
-        self.assertEqual(self._scan(), (1, None))
+    def test_turned_off(self):
+        self.assertEqual(self._scan('--upload-report', 'false'), (1, None))
 
 
 class TestStopRule(GitRepoTestBase):

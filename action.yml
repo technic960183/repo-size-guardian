@@ -45,7 +45,7 @@ inputs:
   upload_report:
     description: 'Upload the report as an artifact for the comment action'
     required: false
-    default: 'false'
+    default: 'true'
   base_ref:
     description: 'Explicit base ref/SHA to diff from (overrides auto-detection)'
     required: false
@@ -138,8 +138,10 @@ runs:
         python -m repo_size_guardian ${args[@]+"${args[@]}"}
 
     # The scan step sets `report_file` only when it wrote a report. It fails
-    # when there are violations, hence `!cancelled()`.
+    # when there are violations, hence `!cancelled()`. A failed upload only
+    # costs the comment, so it must not fail the check.
     - name: Upload the report
+      continue-on-error: true
       if: ${{ !cancelled() && steps.scan.outputs.report_file }}
       uses: actions/upload-artifact@v7
       with:

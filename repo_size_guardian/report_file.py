@@ -2,8 +2,7 @@
 The JSON report that carries a scan's result to the comment action.
 
 The scan runs with a read-only token on a pull request from a fork, so it
-cannot comment on the pull request itself. With `upload_report: true` it
-writes this file, `action.yml` uploads it as an artifact, and
+cannot comment on the pull request itself. Instead it writes this file, `action.yml` uploads it as an artifact, and
 `comment/action.yml` reads it back in a separate workflow that is allowed to
 comment (see `comment.py`).
 
