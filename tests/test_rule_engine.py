@@ -922,6 +922,13 @@ class TestPolicyFromDictErrors(unittest.TestCase):
     def test_rule_size_equals_operator_rejected(self):
         self.assertPolicyErrorMentions({'rules': [{'match': {'size': '=500KB'}}]}, 'match.size')
 
+    def test_invalid_glob(self):
+        for glob in ('!', '[z-a]', 'docs\\'):
+            with self.subTest(glob=glob):
+                self.assertPolicyErrorMentions(
+                    {'rules': [{'match': {'binary': True}}, {'match': {'globs': ['*.md', glob]}}]},
+                    "`rules[1].match.globs`", 'invalid glob', repr(glob))
+
     def test_globs_list_with_non_string_item(self):
         self.assertPolicyErrorMentions(
             {'rules': [{'match': {'globs': ['a', 123]}}]}, 'match.globs')

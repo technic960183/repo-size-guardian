@@ -536,6 +536,15 @@ def _expect_str_list(value: Any, context: str) -> List[str]:
     return list(value)
 
 
+def _check_globs(globs: Sequence[str], context: str) -> None:
+    """Raise PolicyError naming the first glob that can't be compiled, if any."""
+    for glob in globs:
+        try:
+            _compile_patterns((glob,))
+        except (ValueError, re.error) as exc:
+            raise PolicyError(f"`{context}` contains an invalid glob: {glob!r}") from exc
+
+
 def _parse_rule(rule_data: Any, index: int) -> Rule:
     """Validate and build a single `rules[]` entry."""
     context = f"rules[{index}]"
@@ -559,6 +568,7 @@ def _parse_rule(rule_data: Any, index: int) -> Rule:
     match = _expect_mapping_or_none(rule_data.get('match'), f"{context}.match") or {}
     _check_known_keys(match, _RULE_MATCH_KEYS, f"`{context}.match`")
     match_globs = _expect_str_list(match.get('globs'), f"{context}.match.globs")
+    _check_globs(match_globs, f"{context}.match.globs")
     match_extensions = _expect_str_list(match.get('extensions'), f"{context}.match.extensions")
     match_mime_types = _expect_str_list(match.get('mime_types'), f"{context}.match.mime_types")
     for key in ('globs', 'extensions', 'mime_types'):
