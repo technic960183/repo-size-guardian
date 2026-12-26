@@ -138,6 +138,12 @@ class TestRunAction(unittest.TestCase):
         written = run_action(FakeApi(None), conclusion='failure')
         self.assertIn('no results', written[0][2])
 
+    def test_outdated_run_leaves_the_comment_alone(self):
+        # The run for the newer commit updates it.
+        newer = [make_pull_request(head_sha='f' * 40)]
+        api = FakeApi(make_report(), pull_requests=newer, comments=[bot_comment()])
+        self.assertEqual(run_action(api), [])
+
     def test_other_events_and_conclusions_are_ignored(self):
         for changes in ({'event': 'push'}, {'conclusion': 'cancelled'},
                         {'conclusion': 'action_required'}):
